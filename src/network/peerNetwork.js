@@ -2,7 +2,7 @@ import Peer from 'peerjs';
 
 const PEER_PREFIX = 'tank-arena-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export const MAX_ONLINE_PLAYERS = 3;
+export const MAX_ONLINE_PLAYERS = 6;
 
 export function generateRoomCode(length = 5) {
   let code = '';
@@ -142,7 +142,7 @@ export class PeerNetwork {
           return;
         }
         if (this.roomPlayers.length >= MAX_ONLINE_PLAYERS) {
-          conn.send({ type: 'joinRejected', reason: 'Phòng đã đầy (tối đa 3 người).' });
+          conn.send({ type: 'joinRejected', reason: 'Phòng đã đầy (tối đa 6 người).' });
           setTimeout(() => conn.close(), 120);
           return;
         }

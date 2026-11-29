@@ -172,7 +172,7 @@ export function Lobby({
                 TANK ARENA
               </h1>
               <p className="text-xs font-medium text-slate-500">
-                Đấu xe tăng đối kháng 2–3 người · Local & Online P2P · 9 Item đặc biệt
+                Đấu xe tăng đối kháng · Local 2–3 người & Online 2–6 người · 9 Item đặc biệt
               </p>
             </div>
           </div>

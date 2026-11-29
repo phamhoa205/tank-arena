@@ -1,6 +1,8 @@
-// Arena dimensions: 13 x 9 cells, 80px each = 1040 x 720 px
+// Arena dimensions: 13x9 for 2-3 players (1040x720), 15x10 for 4-6 players (1200x800)
 export const ARENA_COLS = 13;
 export const ARENA_ROWS = 9;
+export const LARGE_ARENA_COLS = 15;
+export const LARGE_ARENA_ROWS = 10;
 export const CELL_SIZE = 80;
 export const ARENA_WIDTH = ARENA_COLS * CELL_SIZE;   // 1040
 export const ARENA_HEIGHT = ARENA_ROWS * CELL_SIZE;  // 720
@@ -65,8 +67,6 @@ export const MISSILE_RADIUS = 6;
 export const SPEED_BOOST_DURATION = 6.0;
 export const SPEED_BOOST_MULTIPLIER = 1.5;
 
-export const RAILGUN_CHARGE_TIME = 0.7;
-export const RAILGUN_TURN_FACTOR = 0.3; // Giảm 70% tốc độ xoay khi đang tụ năng lượng
 export const RAILGUN_BEAM_WIDTH = 16;
 export const RAILGUN_EFFECT_DURATION = 0.45;
 export const RAILGUN_SHAKE_DURATION = 0.2;
@@ -167,7 +167,7 @@ export const ITEMS_META = {
     kind: 'weapon',
     color: '#06B6D4',
     bg: '#ECFEFF',
-    desc: 'Tụ năng lượng 0.7s (tia cảnh báo xuyên tường) rồi khai hỏa luồng đại bác xuyên toàn bộ mê cung.',
+    desc: 'Bấm bắn là khai hỏa tức thì luồng đại bác xuyên toàn bộ tường mê cung, hạ gục mọi xe địch trên đường bắn.',
   },
 };
 
@@ -215,14 +215,14 @@ export const INITIAL_PLAYERS = [
 ];
 
 export const COLOR_SWATCHES = [
-  '#EF4444', // Red
-  '#3B82F6', // Blue
-  '#22C55E', // Green
-  '#8B5CF6', // Purple
-  '#F59E0B', // Amber
-  '#EC4899', // Pink
+  '#EF4444', // Đỏ
+  '#3B82F6', // Xanh dương
+  '#22C55E', // Xanh lá
+  '#F59E0B', // Vàng cam
+  '#8B5CF6', // Tím
+  '#EC4899', // Hồng
   '#06B6D4', // Cyan
-  '#F97316', // Orange
+  '#F97316', // Cam đậm
 ];
 
 export function mouseButtonToCode(button) {

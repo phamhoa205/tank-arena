@@ -738,11 +738,13 @@ export function Arena({
           )}
         </div>
 
-        {/* Center: Player Scorecards (compact pills on mobile, full cards on desktop) */}
-        <div className="flex flex-1 flex-wrap items-center justify-center gap-1.5 sm:gap-2.5 overflow-hidden">
+        {/* Center: Player Scorecards (auto-compact pills on mobile or when 4-6 players) */}
+        <div className="flex flex-1 flex-wrap items-center justify-center gap-1.5 sm:gap-2 overflow-hidden">
           {hud?.players.map((p) => {
             const weaponMeta = p.weapon ? ITEMS_META[p.weapon] : null;
-            if (isCompactLandscape || isPortraitMobile) {
+            const useCompactPill =
+              isCompactLandscape || isPortraitMobile || (hud?.players?.length || 0) >= 4;
+            if (useCompactPill) {
               return (
                 <div
                   key={p.id}
@@ -757,7 +759,7 @@ export function Arena({
                     style={{ backgroundColor: p.color }}
                   />
                   <span
-                    className={`max-w-16 truncate text-[11px] font-extrabold ${
+                    className={`max-w-18 truncate text-[11px] font-extrabold ${
                       p.alive ? 'text-slate-900' : 'text-slate-400 line-through'
                     }`}
                   >
@@ -807,9 +809,7 @@ export function Arena({
                     )}
                   </div>
                   <div className="mt-0.5 flex items-center gap-1 text-[10px] font-bold">
-                    {p.railgunCharging ? (
-                      <span className="text-cyan-600">RAILGUN: TỤ NĂNG LƯỢNG!</span>
-                    ) : p.hasFlyingBomb ? (
+                    {p.hasFlyingBomb ? (
                       <span className="text-orange-600">BOM: Bấm bắn để nổ!</span>
                     ) : p.gatlingActive ? (
                       <span className="text-amber-600">GATLING</span>

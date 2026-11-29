@@ -2,12 +2,11 @@ import {
   ITEMS_META,
   LASER_MAX_BOUNCES,
   RAILGUN_BEAM_WIDTH,
-  RAILGUN_CHARGE_TIME,
   RAILGUN_SHAKE_DURATION,
   TANK_BARREL_LENGTH,
   WALL_THICKNESS,
 } from './constants.js';
-import { computeProjectileSpawn, rayToArenaEdge, traceLaserPath } from './physics.js';
+import { computeProjectileSpawn, traceLaserPath } from './physics.js';
 
 const PADDING = 10;
 
@@ -133,40 +132,7 @@ export function renderGame(ctx, state, maze) {
     ctx.restore();
   }
 
-  // 5b. Railgun charging warning line (flashing cyan/purple straight through ALL walls)
-  for (const t of state.tanks) {
-    if (!t.alive || !t.railgunCharge || t.railgunCharge <= 0) continue;
-    const progress = 1 - Math.max(0, t.railgunCharge / RAILGUN_CHARGE_TIME);
-    const startX = t.x + Math.cos(t.angle) * TANK_BARREL_LENGTH;
-    const startY = t.y + Math.sin(t.angle) * TANK_BARREL_LENGTH;
-    const edge = rayToArenaEdge(startX, startY, t.angle, width, height);
-    const blink = Math.sin(state.time * (18 + progress * 35)) > 0;
-
-    ctx.save();
-    // Dashed warning ray piercing all walls
-    ctx.strokeStyle = blink ? 'rgba(6, 182, 212, 0.85)' : 'rgba(168, 85, 247, 0.55)';
-    ctx.lineWidth = 2 + progress * 2.5;
-    ctx.setLineDash([10, 6]);
-    ctx.beginPath();
-    ctx.moveTo(startX, startY);
-    ctx.lineTo(edge.x, edge.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Growing charge orb at barrel tip
-    const orbR = 3 + progress * 7;
-    ctx.fillStyle = blink ? '#22D3EE' : '#C084FC';
-    ctx.beginPath();
-    ctx.arc(startX, startY, orbR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(startX, startY, orbR * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // 5c. Fired Railgun piercing beams (drawn on top of walls)
+  // 5b. Fired Railgun piercing beams (drawn on top of walls)
   if (state.railgunBeams) {
     for (const beam of state.railgunBeams) {
       const alpha = Math.max(0, beam.life / beam.maxLife);
@@ -397,10 +363,8 @@ function drawTank(ctx, tank, time) {
   ctx.fill();
   ctx.stroke();
 
-  // Barrel (colored accent when holding special weapon, charging railgun, or gatling active)
-  const weaponColor = tank.railgunCharge > 0
-    ? '#06B6D4'
-    : tank.gatlingTimer > 0
+  // Barrel (colored accent when holding special weapon or gatling active)
+  const weaponColor = tank.gatlingTimer > 0
     ? '#CA8A04'
     : tank.weapon
     ? ITEMS_META[tank.weapon]?.color || '#0F172A'
@@ -439,10 +403,7 @@ function drawTankLabels(ctx, tank, hasFlyingBomb) {
   // Weapon pill badge below tank
   let badgeText = null;
   let badgeColor = '#0F172A';
-  if (tank.railgunCharge > 0) {
-    badgeText = 'TỤ NĂNG LƯỢNG...';
-    badgeColor = '#06B6D4';
-  } else if (hasFlyingBomb) {
+  if (hasFlyingBomb) {
     badgeText = 'NỔ BOM';
     badgeColor = '#EA580C';
   } else if (tank.gatlingTimer > 0) {

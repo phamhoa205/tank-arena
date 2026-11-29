@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Lobby } from './components/Lobby.jsx';
 import { Arena } from './components/Arena.jsx';
-import { INITIAL_PLAYERS } from './engine/constants.js';
+import { COLOR_SWATCHES, INITIAL_PLAYERS } from './engine/constants.js';
 import { PeerNetwork } from './network/peerNetwork.js';
 
 const DEFAULT_ONLINE_PROFILE = {
   name: `Player ${Math.floor(10 + Math.random() * 89)}`,
-  color: '#EF4444',
+  color: COLOR_SWATCHES[Math.floor(Math.random() * 6)],
   mouseControl: false,
   keys: {
     forward: 'KeyW',

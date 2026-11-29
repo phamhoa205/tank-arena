@@ -26,6 +26,8 @@ import {
   ITEM_SPAWN_MIN,
   ITEM_TYPES,
   ITEMS_META,
+  LARGE_ARENA_COLS,
+  LARGE_ARENA_ROWS,
   LASER_EFFECT_DURATION,
   LASER_MAX_BOUNCES,
   MAX_BULLETS_PER_TANK,
@@ -34,10 +36,8 @@ import {
   MISSILE_SPEED,
   MISSILE_TURN_SPEED,
   RAILGUN_BEAM_WIDTH,
-  RAILGUN_CHARGE_TIME,
   RAILGUN_EFFECT_DURATION,
   RAILGUN_SHAKE_DURATION,
-  RAILGUN_TURN_FACTOR,
   ROUND_END_DELAY,
   SHIELD_INVULN_AFTER_BREAK,
   SHOTGUN_LIFETIME,
@@ -109,8 +109,11 @@ export class TankGameEngine {
 
   startNextRound() {
     this.roundNumber += 1;
-    this.maze = generateMaze(ARENA_COLS, ARENA_ROWS, CELL_SIZE);
-    const spawns = pickSpawnPoints(this.playersConfig.length, ARENA_COLS, ARENA_ROWS, CELL_SIZE);
+    const useLargeMaze = this.playersConfig.length >= 4;
+    const cols = useLargeMaze ? LARGE_ARENA_COLS : ARENA_COLS;
+    const rows = useLargeMaze ? LARGE_ARENA_ROWS : ARENA_ROWS;
+    this.maze = generateMaze(cols, rows, CELL_SIZE);
+    const spawns = pickSpawnPoints(this.playersConfig.length, cols, rows, CELL_SIZE);
 
     this.tanks = this.playersConfig.map((p, idx) => {
       const sp = spawns[idx] || { x: this.maze.width / 2, y: this.maze.height / 2, angle: 0 };
@@ -132,7 +135,6 @@ export class TankGameEngine {
         speedTimer: 0,
         gatlingTimer: 0,
         gatlingFireTimer: 0,
-        railgunCharge: 0,
         trailTimer: 0,
       };
     });
@@ -226,7 +228,6 @@ export class TankGameEngine {
         invulnTimer: r2(t.invulnTimer),
         speedTimer: r2(t.speedTimer),
         gatlingTimer: r2(t.gatlingTimer),
-        railgunCharge: r2(t.railgunCharge),
       })),
       bullets: this.bullets.map((b) => ({
         x: r1(b.x),
@@ -450,8 +451,8 @@ export class TankGameEngine {
       }
     }
 
-    // 2. If Gatling or Railgun charge is currently active, ignore manual fire
-    if (tank.gatlingTimer > 0 || tank.railgunCharge > 0) return;
+    // 2. If Gatling is currently active, it auto-fires in step() — ignore manual fire
+    if (tank.gatlingTimer > 0) return;
 
     // 3. Special weapons trigger on fresh press (or held if ready)
     if (tank.weapon) {
@@ -459,8 +460,9 @@ export class TankGameEngine {
 
       switch (tank.weapon) {
         case 'railgun':
-          tank.railgunCharge = RAILGUN_CHARGE_TIME;
+          this.fireRailgun(tank);
           tank.weapon = null;
+          tank.cooldown = 0.35;
           return;
         case 'laser':
           this.fireLaser(tank);
@@ -769,19 +771,9 @@ export class TankGameEngine {
         }
       }
 
-      const turnFactor = tank.railgunCharge > 0 ? RAILGUN_TURN_FACTOR : 1;
-      if (input.turnLeft) tank.angle -= TANK_TURN_SPEED * speedMult * turnFactor * dt;
-      if (input.turnRight) tank.angle += TANK_TURN_SPEED * speedMult * turnFactor * dt;
+      if (input.turnLeft) tank.angle -= TANK_TURN_SPEED * speedMult * dt;
+      if (input.turnRight) tank.angle += TANK_TURN_SPEED * speedMult * dt;
       tank.angle = normalizeAngle(tank.angle);
-
-      // Railgun charging countdown -> fire when complete
-      if (tank.railgunCharge > 0) {
-        tank.railgunCharge = Math.max(0, tank.railgunCharge - dt);
-        if (tank.railgunCharge <= 0) {
-          this.fireRailgun(tank);
-          tank.cooldown = 0.35;
-        }
-      }
 
       let moveSpeed = 0;
       if (input.forward && !input.backward) moveSpeed = TANK_FORWARD_SPEED * speedMult;
@@ -1084,7 +1076,6 @@ export function extractHudFromState(state) {
       score: t.score || 0,
       weapon: t.weapon,
       gatlingActive: t.gatlingTimer > 0,
-      railgunCharging: t.railgunCharge > 0,
       shield: t.shield,
       speedActive: t.speedTimer > 0,
       hasFlyingBomb: state.bombs.some((b) => b.ownerId === t.id),

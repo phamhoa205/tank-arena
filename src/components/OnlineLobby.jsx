@@ -302,7 +302,7 @@ export function OnlineLobby({
                     Tạo phòng (Host)
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                    Tạo phòng P2P mới với mã 5 ký tự. Bạn làm chủ phòng, chỉnh luật chơi và mời tối đa 2 người bạn cùng tham gia.
+                    Tạo phòng P2P mới với mã 5 ký tự. Bạn làm chủ phòng, chỉnh luật chơi và mời tối đa 5 người bạn (tối đa 6 người/phòng).
                   </p>
                 </div>
 
@@ -427,27 +427,27 @@ export function OnlineLobby({
                   <span className="text-emerald-600">WebRTC P2P Ready</span>
                 </div>
 
-                <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {roomState.players.map((p) => {
                     const isMe = p.id === roomState.localId;
                     return (
                       <div
                         key={p.id}
-                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5"
+                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
                       >
-                        <div className="flex items-center gap-3">
-                          <TankIcon color={p.color} size={28} />
-                          <div>
-                            <div className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-                              <span>{p.name}</span>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <TankIcon color={p.color} size={24} className="shrink-0" />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1 text-xs font-extrabold text-slate-900">
+                              <span className="truncate">{p.name}</span>
                               {p.isHost && (
-                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">
-                                  <Crown className="h-3 w-3" />
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-700">
+                                  <Crown className="h-2.5 w-2.5" />
                                   Host
                                 </span>
                               )}
                               {isMe && (
-                                <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                <span className="shrink-0 rounded bg-slate-200 px-1 py-0.5 text-[9px] font-bold text-slate-700">
                                   Bạn
                                 </span>
                               )}
@@ -455,9 +455,9 @@ export function OnlineLobby({
                           </div>
                         </div>
 
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600">
+                        <span className="ml-2 inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-emerald-600">
                           <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                          Đã kết nối
+                          Online
                         </span>
                       </div>
                     );
@@ -469,10 +469,10 @@ export function OnlineLobby({
                   }).map((_, i) => (
                     <div
                       key={`empty-${i}`}
-                      className="flex items-center justify-between rounded-xl border border-dashed border-slate-300 px-3.5 py-2.5 text-xs font-medium text-slate-400"
+                      className="flex items-center justify-between rounded-xl border border-dashed border-slate-300 px-3 py-2 text-[11px] font-medium text-slate-400"
                     >
-                      <span>Đang chờ người chơi khác nhập mã {roomState.roomCode}...</span>
-                      <span>Trống</span>
+                      <span className="truncate">Chờ người chơi ({roomState.roomCode})...</span>
+                      <span className="shrink-0">Trống</span>
                     </div>
                   ))}
                 </div>
