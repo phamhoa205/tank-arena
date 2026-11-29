@@ -1,0 +1,10 @@
+{
+  "name": "Tank Arena",
+  "short_name": "Tank Arena",
+  "description": "Đấu xe tăng đối kháng Local & Online P2P cho điện thoại và máy tính",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#F8FAFC",
+  "theme_color": "#0F172A"
+}

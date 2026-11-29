@@ -1,10 +1,21 @@
 @import "tailwindcss";
 
 @layer base {
+  html,
   body {
     font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    overscroll-behavior: none;
   }
+
   .font-mono-num {
     font-variant-numeric: tabular-nums;
   }
+}
+
+.arena-touch-lock {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  overscroll-behavior: none;
 }

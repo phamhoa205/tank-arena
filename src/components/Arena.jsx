@@ -1,14 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Pause,
-  Play,
   RotateCcw,
-  ArrowLeft,
   Trophy,
   Shield,
   FastForward,
   Wifi,
   WifiOff,
+  Maximize2,
+  Minimize2,
+  Menu,
+  Gamepad2,
 } from 'lucide-react';
 import { TankGameEngine, extractHudFromState } from '../engine/gameEngine.js';
 import { renderGame } from '../engine/renderer.js';
@@ -16,13 +17,47 @@ import { FIXED_DT, ITEMS_META } from '../engine/constants.js';
 import { normalizeAngle } from '../engine/physics.js';
 import { TankIcon } from './TankIcon.jsx';
 import { ItemIcon } from './ItemIcon.jsx';
+import { TouchControls } from './TouchControls.jsx';
+
+function detectTouchDevice() {
+  if (typeof window === 'undefined') return false;
+  return (
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    window.matchMedia?.('(pointer: coarse)').matches
+  );
+}
 
 /**
- * Arena supports 3 modes using the same pure renderer & gameEngine:
- *  - 'local': 2-3 players on 1 keyboard
- *  - 'online-host': Host runs gameEngine at 60 FPS, reads own keys + Guest inputs, broadcasts maze/state
- *  - 'online-guest': Guest captures own keys -> sends to Host, receives maze/state -> renders smoothly
+ * Converts Virtual Joystick + FIRE/REV button state into the exact 5 standard boolean inputs
+ * relative to the player's current tank angle.
  */
+function computeTouchInput(touchState, tankAngle, fireJustPressed) {
+  const out = {
+    forward: false,
+    backward: Boolean(touchState.reverse),
+    turnLeft: false,
+    turnRight: false,
+    shoot: Boolean(touchState.fire),
+    shootJustPressed: Boolean(fireJustPressed),
+  };
+
+  const joy = touchState.joystick;
+  if (joy.active && joy.magnitude >= 0.2) {
+    if (typeof tankAngle === 'number') {
+      const diff = normalizeAngle(joy.angle - tankAngle);
+      if (diff > 0.12) out.turnRight = true;
+      else if (diff < -0.12) out.turnLeft = true;
+    }
+    // Strong pull (> 50% radius) also drives forward unless REV is held
+    if (joy.magnitude > 0.5 && !out.backward) {
+      out.forward = true;
+    }
+  }
+
+  return out;
+}
+
 export function Arena({
   mode = 'local', // 'local' | 'online-host' | 'online-guest'
   players,
@@ -38,6 +73,14 @@ export function Arena({
   const pressedKeysRef = useRef(new Set());
   const justPressedKeysRef = useRef(new Set());
 
+  // Multi-touch virtual controls state
+  const touchStateRef = useRef({
+    joystick: { active: false, angle: 0, magnitude: 0 },
+    fire: false,
+    reverse: false,
+  });
+  const touchFireJustPressedRef = useRef(false);
+
   // Online Host: latest guest inputs & last processed shootSeq per guest
   const guestInputsRef = useRef(new Map());
   const guestLastShootSeqRef = useRef(new Map());
@@ -48,20 +91,31 @@ export function Arena({
   const guestDisplayTanksRef = useRef(new Map());
   const guestShootSeqRef = useRef(0);
 
-  const [paused, setPaused] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [hud, setHud] = useState(null);
   const [pingMs, setPingMs] = useState(0);
   const [hostDisconnected, setHostDisconnected] = useState(false);
   const [notice, setNotice] = useState(null);
-
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
-  const onBackToLobbyRef = useRef(onBackToLobby);
-  onBackToLobbyRef.current = onBackToLobby;
+  const [showTouchControls, setShowTouchControls] = useState(() => detectTouchDevice());
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
 
   const isOnline = mode !== 'local';
   const isHost = mode === 'online-host';
   const isGuest = mode === 'online-guest';
+
+  // Pause physics only for Local & Online Host when menu is open
+  const pausedRef = useRef(false);
+  pausedRef.current = menuOpen && !isGuest;
+
+  const onBackToLobbyRef = useRef(onBackToLobby);
+  onBackToLobbyRef.current = onBackToLobby;
+
+  const isPortraitMobile = viewport.h > viewport.w && viewport.w < 1024;
+  const isCompactLandscape = viewport.h < 540;
 
   const activePlayers = useMemo(() => {
     if (mode === 'local') return players.filter((p) => p.enabled);
@@ -81,20 +135,86 @@ export function Arena({
     return s;
   }, [mode, activePlayers, localKeys]);
 
-  // Helper to show temporary toast notice (e.g. when a guest leaves mid-match)
-  const showNotice = (msg) => {
+  const showNotice = useCallback((msg, durationMs = 3800) => {
     setNotice(msg);
     setTimeout(() => {
       setNotice((cur) => (cur === msg ? null : cur));
-    }, 3500);
+    }, durationMs);
+  }, []);
+
+  // Track viewport size & fullscreen changes
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    };
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement || document.webkitFullscreenElement));
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, []);
+
+  // Fullscreen toggle with iOS Safari helpful toast fallback
+  const handleToggleFullscreen = async () => {
+    const doc = document;
+    const el = document.documentElement;
+    const isCurrentlyFs = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+
+    if (isCurrentlyFs) {
+      try {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    const requestFs = el.requestFullscreen || el.webkitRequestFullscreen;
+    const isIOS =
+      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    if (!requestFs || isIOS) {
+      showNotice(
+        'Trên iPhone: bấm nút Chia sẻ → Thêm vào MH chính để chơi full màn hình',
+        4800
+      );
+      return;
+    }
+
+    try {
+      await requestFs.call(el);
+    } catch {
+      showNotice(
+        'Trên iPhone: bấm nút Chia sẻ → Thêm vào MH chính để chơi full màn hình',
+        4800
+      );
+    }
   };
 
-  // Global keyboard listeners
+  // Callback when FIRE touch button is freshly pressed
+  const handleTouchFirePress = useCallback(() => {
+    touchFireJustPressedRef.current = true;
+    if (isGuest) {
+      guestShootSeqRef.current += 1;
+    }
+  }, [isGuest]);
+
+  // Global keyboard listeners (Esc toggles Menu in all modes)
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.code === 'Escape' && !isGuest) {
+      if (e.code === 'Escape') {
         e.preventDefault();
-        setPaused((prev) => !prev);
+        setMenuOpen((prev) => !prev);
         return;
       }
 
@@ -121,6 +241,11 @@ export function Arena({
     const handleBlur = () => {
       pressedKeysRef.current.clear();
       justPressedKeysRef.current.clear();
+      touchStateRef.current = {
+        joystick: { active: false, angle: 0, magnitude: 0 },
+        fire: false,
+        reverse: false,
+      };
     };
 
     window.addEventListener('keydown', handleKeyDown, { passive: false });
@@ -150,7 +275,6 @@ export function Arena({
       }
     };
 
-    // Wire Host network callbacks
     if (isHost && network) {
       network.setHandlers({
         onGuestInput: (peerId, input) => {
@@ -189,29 +313,61 @@ export function Arena({
         while (accumulator >= FIXED_DT && steps < 4) {
           const pressed = pressedKeysRef.current;
           const justPressed = justPressedKeysRef.current;
+          const touchJustFired = touchFireJustPressedRef.current;
+          touchFireJustPressedRef.current = false;
+
           const inputMap = new Map();
 
           if (mode === 'local') {
-            for (const p of activePlayers) {
-              inputMap.set(p.id, {
+            for (let idx = 0; idx < activePlayers.length; idx++) {
+              const p = activePlayers[idx];
+              const kb = {
                 forward: pressed.has(p.keys.forward),
                 backward: pressed.has(p.keys.backward),
                 turnLeft: pressed.has(p.keys.turnLeft),
                 turnRight: pressed.has(p.keys.turnRight),
                 shoot: pressed.has(p.keys.shoot),
                 shootJustPressed: justPressed.has(p.keys.shoot),
-              });
+              };
+              // Allow touch controls to drive Player 1 in Local mode
+              if (idx === 0) {
+                const tank = engine.tanks.find((t) => t.id === p.id);
+                const tc = computeTouchInput(touchStateRef.current, tank?.angle, touchJustFired);
+                inputMap.set(p.id, {
+                  forward: kb.forward || tc.forward,
+                  backward: kb.backward || tc.backward,
+                  turnLeft: kb.turnLeft || tc.turnLeft,
+                  turnRight: kb.turnRight || tc.turnRight,
+                  shoot: kb.shoot || tc.shoot,
+                  shootJustPressed: kb.shootJustPressed || tc.shootJustPressed,
+                });
+              } else {
+                inputMap.set(p.id, kb);
+              }
             }
           } else if (isHost) {
-            // Host's own tank input
-            if (localPlayerId && localKeys) {
+            // Host's own tank input (keyboard + touch merged)
+            if (localPlayerId) {
+              const tank = engine.tanks.find((t) => t.id === localPlayerId);
+              const tc = computeTouchInput(touchStateRef.current, tank?.angle, touchJustFired);
+              const kb = localKeys
+                ? {
+                    forward: pressed.has(localKeys.forward),
+                    backward: pressed.has(localKeys.backward),
+                    turnLeft: pressed.has(localKeys.turnLeft),
+                    turnRight: pressed.has(localKeys.turnRight),
+                    shoot: pressed.has(localKeys.shoot),
+                    shootJustPressed: justPressed.has(localKeys.shoot),
+                  }
+                : { forward: false, backward: false, turnLeft: false, turnRight: false, shoot: false, shootJustPressed: false };
+
               inputMap.set(localPlayerId, {
-                forward: pressed.has(localKeys.forward),
-                backward: pressed.has(localKeys.backward),
-                turnLeft: pressed.has(localKeys.turnLeft),
-                turnRight: pressed.has(localKeys.turnRight),
-                shoot: pressed.has(localKeys.shoot),
-                shootJustPressed: justPressed.has(localKeys.shoot),
+                forward: kb.forward || tc.forward,
+                backward: kb.backward || tc.backward,
+                turnLeft: kb.turnLeft || tc.turnLeft,
+                turnRight: kb.turnRight || tc.turnRight,
+                shoot: kb.shoot || tc.shoot,
+                shootJustPressed: kb.shootJustPressed || tc.shootJustPressed,
               });
             }
 
@@ -238,7 +394,6 @@ export function Arena({
           engine.step(FIXED_DT, inputMap);
           syncMazeIfNeeded();
 
-          // Broadcast state to Guests at 30 Hz (every 2nd physics tick)
           tickCounter++;
           if (isHost && network && tickCounter % 2 === 0) {
             network.broadcastState(engine.getRenderState());
@@ -250,6 +405,7 @@ export function Arena({
         if (steps >= 4) accumulator = 0;
       } else {
         justPressedKeysRef.current.clear();
+        touchFireJustPressedRef.current = false;
       }
 
       const canvas = canvasRef.current;
@@ -268,13 +424,12 @@ export function Arena({
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [mode, isGuest, isHost, activePlayers, matchConfig, network, localPlayerId, localKeys]);
+  }, [mode, isGuest, isHost, activePlayers, matchConfig, network, localPlayerId, localKeys, showNotice]);
 
-  // --- ONLINE GUEST LOOP (Input Sender + Smoothed State Renderer) ---
+  // --- ONLINE GUEST LOOP (Keyboard + Touch Input Sender + Smoothed State Renderer) ---
   useEffect(() => {
     if (!isGuest || !network) return;
 
-    // Hydrate immediately from any cached packets received before Arena mounted
     guestMazeRef.current = network.latestMaze || null;
     guestTargetStateRef.current = network.latestState || null;
     guestDisplayTanksRef.current.clear();
@@ -291,12 +446,8 @@ export function Arena({
       }
     };
 
-    if (guestMazeRef.current) {
-      applyCanvasSizeFromMaze(guestMazeRef.current);
-    }
-    if (guestTargetStateRef.current) {
-      setHud(extractHudFromState(guestTargetStateRef.current));
-    }
+    if (guestMazeRef.current) applyCanvasSizeFromMaze(guestMazeRef.current);
+    if (guestTargetStateRef.current) setHud(extractHudFromState(guestTargetStateRef.current));
 
     let syncRetryTimer = null;
     const stopSyncRetryIfReady = () => {
@@ -329,7 +480,6 @@ export function Arena({
       },
     });
 
-    // Request immediate full sync (maze + latest state) from Host on mount
     network.requestSync();
     if (!guestMazeRef.current || !guestTargetStateRef.current) {
       syncRetryTimer = setInterval(() => {
@@ -347,29 +497,39 @@ export function Arena({
     let lastSendTime = 0;
 
     const loop = (now) => {
-      // 1. Send Guest keyboard input immediately on change or heartbeat every 50ms
-      if (localKeys) {
-        const pressed = pressedKeysRef.current;
-        const input = {
-          forward: pressed.has(localKeys.forward),
-          backward: pressed.has(localKeys.backward),
-          turnLeft: pressed.has(localKeys.turnLeft),
-          turnRight: pressed.has(localKeys.turnRight),
-          shoot: pressed.has(localKeys.shoot),
-          shootSeq: guestShootSeqRef.current,
-        };
-        const sig = `${input.forward ? 1 : 0}${input.backward ? 1 : 0}${input.turnLeft ? 1 : 0}${input.turnRight ? 1 : 0}${input.shoot ? 1 : 0}:${input.shootSeq}`;
-        if (sig !== lastSentInputKey || now - lastSendTime > 50) {
-          network.sendInput(input);
-          lastSentInputKey = sig;
-          lastSendTime = now;
-        }
-      }
-
-      // 2. Update HUD as soon as state is present, and render Canvas once maze + state are ready
       const targetState = guestTargetStateRef.current;
       const maze = guestMazeRef.current;
 
+      // 1. Merge Guest keyboard + Virtual Joystick / Touch Buttons -> send standard 5-boolean input
+      const pressed = pressedKeysRef.current;
+      const myTank = targetState?.tanks?.find((t) => t.id === localPlayerId);
+      const tc = computeTouchInput(touchStateRef.current, myTank?.angle, false);
+      const kb = localKeys
+        ? {
+            forward: pressed.has(localKeys.forward),
+            backward: pressed.has(localKeys.backward),
+            turnLeft: pressed.has(localKeys.turnLeft),
+            turnRight: pressed.has(localKeys.turnRight),
+            shoot: pressed.has(localKeys.shoot),
+          }
+        : { forward: false, backward: false, turnLeft: false, turnRight: false, shoot: false };
+
+      const input = {
+        forward: kb.forward || tc.forward,
+        backward: kb.backward || tc.backward,
+        turnLeft: kb.turnLeft || tc.turnLeft,
+        turnRight: kb.turnRight || tc.turnRight,
+        shoot: kb.shoot || tc.shoot,
+        shootSeq: guestShootSeqRef.current,
+      };
+      const sig = `${input.forward ? 1 : 0}${input.backward ? 1 : 0}${input.turnLeft ? 1 : 0}${input.turnRight ? 1 : 0}${input.shoot ? 1 : 0}:${input.shootSeq}`;
+      if (sig !== lastSentInputKey || now - lastSendTime > 50) {
+        network.sendInput(input);
+        lastSentInputKey = sig;
+        lastSendTime = now;
+      }
+
+      // 2. Update HUD & smooth Canvas render
       if (targetState && now - lastHudSync > 70) {
         setHud(extractHudFromState(targetState));
         lastHudSync = now;
@@ -409,12 +569,12 @@ export function Arena({
       cancelAnimationFrame(rafId);
       if (syncRetryTimer) clearInterval(syncRetryTimer);
     };
-  }, [isGuest, network, localKeys]);
+  }, [isGuest, network, localKeys, localPlayerId]);
 
   const handleRestartMatch = () => {
     if (!engineRef.current || isGuest) return;
     engineRef.current.resetMatch();
-    setPaused(false);
+    setMenuOpen(false);
     if (isHost && network) {
       network.broadcastMaze(engineRef.current.getMazeSnapshot());
       network.broadcastState(engineRef.current.getRenderState());
@@ -437,46 +597,87 @@ export function Arena({
       : 'text-red-700 bg-red-50 border-red-200';
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 text-slate-900 select-none">
-      {/* Compact Top HUD */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2 shadow-2xs">
-        {/* Left: Title, Round & Online Room/Ping Badge */}
-        <div className="flex items-center gap-2.5">
-          <span className="text-base font-black tracking-tight text-slate-900">
-            TANK ARENA
-          </span>
-          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-600">
-            Vòng {hud?.roundNumber || 1}
+    <div className="arena-touch-lock flex h-dvh w-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
+      {/* Adaptive Top HUD (Ultra-slim on landscape mobile to maximize maze height) */}
+      <header
+        className={`flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 backdrop-blur-xs ${
+          isCompactLandscape
+            ? 'px-3 py-1 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]'
+            : 'px-3 py-1.5 sm:px-4 sm:py-2'
+        }`}
+      >
+        {/* Left: Title, Round & Ping */}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          {!isCompactLandscape && (
+            <span className="hidden text-sm font-black tracking-tight text-slate-900 md:inline">
+              TANK ARENA
+            </span>
+          )}
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-extrabold text-slate-700">
+            V{hud?.roundNumber || 1}
           </span>
           {isOnline && (
             <span
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono-num text-[11px] font-bold ${
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono-num text-[10px] font-bold ${
                 isHost ? 'border-slate-200 bg-slate-50 text-slate-700' : pingColorClass
               }`}
-              title={isHost ? `Chủ phòng (${roomCode})` : `Độ trễ tới chủ phòng`}
             >
               <Wifi className="h-3 w-3" />
-              {isHost ? `HOST · ${roomCode}` : `${pingMs} ms`}
+              {isHost ? roomCode : `${pingMs}ms`}
             </span>
           )}
         </div>
 
-        {/* Center: Player Scorecards + Held Item */}
-        <div className="flex flex-wrap items-center justify-center gap-2.5">
+        {/* Center: Player Scorecards (compact pills on mobile, full cards on desktop) */}
+        <div className="flex flex-1 flex-wrap items-center justify-center gap-1.5 sm:gap-2.5 overflow-hidden">
           {hud?.players.map((p) => {
             const weaponMeta = p.weapon ? ITEMS_META[p.weapon] : null;
+            if (isCompactLandscape || isPortraitMobile) {
+              return (
+                <div
+                  key={p.id}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
+                    p.alive
+                      ? 'border-slate-200 bg-slate-50'
+                      : 'border-slate-200 bg-slate-100/70 opacity-50'
+                  }`}
+                >
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-900/30"
+                    style={{ backgroundColor: p.color }}
+                  />
+                  <span
+                    className={`max-w-16 truncate text-[11px] font-extrabold ${
+                      p.alive ? 'text-slate-900' : 'text-slate-400 line-through'
+                    }`}
+                  >
+                    {p.name}
+                  </span>
+                  {p.shield && <Shield className="h-3 w-3 text-sky-600" />}
+                  {p.speedActive && <FastForward className="h-3 w-3 text-emerald-600" />}
+                  {weaponMeta && <ItemIcon type={weaponMeta.id} size={11} />}
+                  <span
+                    className="rounded px-1.5 py-0.2 font-mono-num text-xs font-black text-white"
+                    style={{ backgroundColor: p.color }}
+                  >
+                    {p.score}
+                  </span>
+                </div>
+              );
+            }
+
             return (
               <div
                 key={p.id}
-                className={`flex items-center gap-2.5 rounded-xl border px-3 py-1.5 transition ${
+                className={`flex items-center gap-2 rounded-xl border px-2.5 py-1 transition ${
                   p.alive
                     ? 'border-slate-200 bg-slate-50'
                     : 'border-slate-200 bg-slate-100/70 opacity-55'
                 }`}
               >
-                <TankIcon color={p.color} size={24} dead={!p.alive} />
+                <TankIcon color={p.color} size={22} dead={!p.alive} />
                 <div className="leading-tight">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     <span
                       className={`text-xs font-extrabold ${
                         p.alive ? 'text-slate-900' : 'text-slate-400 line-through'
@@ -484,35 +685,24 @@ export function Arena({
                     >
                       {p.name}
                     </span>
-
                     {p.shield && (
-                      <span
-                        className="inline-flex items-center rounded bg-sky-100 px-1 py-0.5 text-sky-600"
-                        title="Đang có Khiên"
-                      >
+                      <span className="inline-flex rounded bg-sky-100 px-1 py-0.5 text-sky-600">
                         <Shield className="h-3 w-3" />
                       </span>
                     )}
                     {p.speedActive && (
-                      <span
-                        className="inline-flex items-center rounded bg-emerald-100 px-1 py-0.5 text-emerald-600"
-                        title="Đang Tăng tốc"
-                      >
+                      <span className="inline-flex rounded bg-emerald-100 px-1 py-0.5 text-emerald-600">
                         <FastForward className="h-3 w-3" />
                       </span>
                     )}
                   </div>
-
                   <div className="mt-0.5 flex items-center gap-1 text-[10px] font-bold">
                     {p.hasFlyingBomb ? (
                       <span className="text-orange-600">BOM: Bấm bắn để nổ!</span>
                     ) : p.gatlingActive ? (
-                      <span className="text-amber-600">ĐANG SẤY GATLING</span>
+                      <span className="text-amber-600">GATLING</span>
                     ) : weaponMeta ? (
-                      <span
-                        className="inline-flex items-center gap-1"
-                        style={{ color: weaponMeta.color }}
-                      >
+                      <span className="inline-flex items-center gap-1" style={{ color: weaponMeta.color }}>
                         <ItemIcon type={weaponMeta.id} size={11} />
                         {weaponMeta.name}
                       </span>
@@ -521,9 +711,8 @@ export function Arena({
                     )}
                   </div>
                 </div>
-
                 <div
-                  className="ml-1 flex h-8 min-w-8 items-center justify-center rounded-lg px-2 font-mono-num text-lg font-black text-white"
+                  className="ml-0.5 flex h-7 min-w-7 items-center justify-center rounded-lg px-1.5 font-mono-num text-base font-black text-white"
                   style={{ backgroundColor: p.color }}
                 >
                   {p.score}
@@ -533,81 +722,92 @@ export function Arena({
           })}
         </div>
 
-        {/* Right: Controls */}
-        <div className="flex items-center gap-1.5">
-          {!isGuest && (
-            <>
-              <button
-                type="button"
-                onClick={() => setPaused((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 transition hover:border-slate-900"
-                title="Tạm dừng (Esc)"
-              >
-                {paused ? <Play className="h-3.5 w-3.5 fill-current" /> : <Pause className="h-3.5 w-3.5" />}
-                <span className="hidden md:inline">{paused ? 'Tiếp tục' : 'Tạm dừng'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleRestartMatch}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 transition hover:border-slate-900"
-                title="Chơi lại từ 0 điểm"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Chơi lại</span>
-              </button>
-            </>
-          )}
+        {/* Right: Semi-transparent compact utility buttons (Touch toggle, Fullscreen, Esc/Menu) */}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setShowTouchControls((v) => !v)}
+            className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition ${
+              showTouchControls
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-300 bg-white/80 text-slate-700 hover:border-slate-900'
+            }`}
+            title="Bật/tắt nút điều khiển cảm ứng"
+          >
+            <Gamepad2 className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Nút cảm ứng</span>
+          </button>
 
           <button
             type="button"
-            onClick={handleExitToLobby}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:border-slate-900 hover:text-slate-900"
+            onClick={handleToggleFullscreen}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 bg-white/80 text-slate-800 backdrop-blur-xs transition hover:border-slate-900"
+            title={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Lobby</span>
+            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white/80 px-2 text-xs font-bold text-slate-800 backdrop-blur-xs transition hover:border-slate-900"
+            title="Menu / Tạm dừng (Esc)"
+          >
+            <Menu className="h-4 w-4" />
+            <span className="hidden sm:inline">Menu</span>
           </button>
         </div>
       </header>
 
-      {/* Main Arena Canvas Container */}
-      <main className="relative flex flex-1 items-center justify-center overflow-hidden p-3">
+      {/* Main Arena Canvas Area */}
+      <main
+        className={`relative flex flex-1 items-center justify-center overflow-hidden ${
+          isCompactLandscape ? 'p-1' : 'p-2 sm:p-3'
+        }`}
+      >
         <canvas
           ref={canvasRef}
-          className="max-h-full max-w-full rounded-xl border border-slate-300 bg-[#F8FAFC] shadow-sm"
+          className="max-h-full max-w-full rounded-lg border border-slate-300 bg-[#F8FAFC] shadow-sm"
           style={{ objectFit: 'contain' }}
         />
 
-        {/* Toast notice (e.g. Guest disconnected) */}
+        {/* Toast notice (Guest left / iPhone fullscreen tip) */}
         {notice && (
-          <div className="absolute bottom-5 left-1/2 z-20 -translate-x-1/2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-800 shadow-md">
+          <div className="pointer-events-none absolute top-3 left-1/2 z-30 max-w-[90vw] -translate-x-1/2 rounded-xl border border-slate-800 bg-slate-900/90 px-4 py-2 text-center text-xs font-bold text-white shadow-lg backdrop-blur-xs">
             {notice}
           </div>
         )}
 
-        {/* Pause Modal (Local & Online Host) */}
-        {paused && !isGuest && hud?.phase !== 'matchFinished' && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-900/40 backdrop-blur-[2px]">
+        {/* Menu / Pause Modal (Triggered by Esc or Menu button) */}
+        {menuOpen && hud?.phase !== 'matchFinished' && !hostDisconnected && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]">
             <div className="w-80 rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl">
-              <h2 className="text-xl font-black text-slate-900">TẠM DỪNG</h2>
+              <h2 className="text-xl font-black text-slate-900">
+                {isGuest ? 'MENU' : 'TẠM DỪNG'}
+              </h2>
               <p className="mt-1 text-xs text-slate-500">
-                Nhấn <kbd className="rounded border border-slate-300 px-1.5 py-0.5 font-mono text-[10px]">Esc</kbd> để tiếp tục
+                {isGuest
+                  ? 'Trận đấu vẫn tiếp tục trên máy chủ phòng'
+                  : 'Nhấn Esc hoặc nút Tiếp tục để quay lại trận'}
               </p>
               <div className="mt-5 flex flex-col gap-2">
                 <button
                   type="button"
-                  onClick={() => setPaused(false)}
+                  onClick={() => setMenuOpen(false)}
                   className="w-full rounded-xl bg-slate-900 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800"
                 >
                   Tiếp tục chơi
                 </button>
-                <button
-                  type="button"
-                  onClick={handleRestartMatch}
-                  className="w-full rounded-xl border border-slate-300 py-2.5 text-sm font-bold text-slate-700 transition hover:border-slate-900 hover:text-slate-900"
-                >
-                  Chơi lại trận mới
-                </button>
+                {!isGuest && (
+                  <button
+                    type="button"
+                    onClick={handleRestartMatch}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 py-2.5 text-sm font-bold text-slate-700 transition hover:border-slate-900 hover:text-slate-900"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    Chơi lại trận mới
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleExitToLobby}
@@ -622,8 +822,8 @@ export function Arena({
 
         {/* Match Champion Modal */}
         {hud?.phase === 'matchFinished' && hud.matchWinner && !hostDisconnected && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px]">
-            <div className="w-96 rounded-2xl border-2 border-slate-900 bg-white p-7 text-center shadow-2xl">
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
+            <div className="w-96 max-w-full rounded-2xl border-2 border-slate-900 bg-white p-6 text-center shadow-2xl">
               <div
                 className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-md"
                 style={{ backgroundColor: hud.matchWinner.color }}
@@ -671,8 +871,8 @@ export function Arena({
 
         {/* Host Disconnected Modal (Guest only) */}
         {hostDisconnected && (
-          <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-900/60 backdrop-blur-[2px]">
-            <div className="w-96 rounded-2xl border-2 border-red-600 bg-white p-6 text-center shadow-2xl">
+          <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[2px]">
+            <div className="w-96 max-w-full rounded-2xl border-2 border-red-600 bg-white p-6 text-center shadow-2xl">
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-red-100 text-red-600">
                 <WifiOff className="h-6 w-6" />
               </div>
@@ -684,7 +884,7 @@ export function Arena({
               </p>
               <button
                 type="button"
-                onClick={onBackToLobby}
+                onClick={handleExitToLobby}
                 className="mt-5 w-full rounded-xl bg-slate-900 py-3 text-sm font-black text-white transition hover:bg-slate-800"
               >
                 Quay về Lobby
@@ -693,6 +893,15 @@ export function Arena({
           </div>
         )}
       </main>
+
+      {/* Virtual Joystick + Action Buttons (Docked below map in Portrait, floating semi-transparent in Landscape/Desktop) */}
+      {showTouchControls && !menuOpen && !hostDisconnected && hud?.phase !== 'matchFinished' && (
+        <TouchControls
+          touchStateRef={touchStateRef}
+          onFirePress={handleTouchFirePress}
+          layout={isPortraitMobile ? 'dock' : 'overlay'}
+        />
+      )}
     </div>
   );
 }
