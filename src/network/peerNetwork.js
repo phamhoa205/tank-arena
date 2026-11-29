@@ -35,6 +35,10 @@ export class PeerNetwork {
     this.pingInterval = null;
     this.pingMs = 0;
 
+    // Cached snapshots to prevent race conditions during Lobby -> Arena mount
+    this.latestMaze = null;
+    this.latestState = null;
+
     // Event listeners
     this.handlers = {
       onLobbyUpdate: null,
@@ -44,6 +48,7 @@ export class PeerNetwork {
       onState: null,
       onGuestInput: null,
       onGuestLeft: null,
+      onSyncRequest: null,
       onHostDisconnected: null,
       onPingUpdate: null,
       onError: null,
@@ -181,6 +186,17 @@ export class PeerNetwork {
         return;
       }
 
+      if (msg.type === 'requestSync') {
+        if (this.handlers.onSyncRequest) {
+          this.handlers.onSyncRequest(conn.peer);
+        } else {
+          // Fallback to cached snapshots if Arena handler hasn't attached yet
+          if (this.latestMaze) this.sendMazeTo(conn.peer, this.latestMaze);
+          if (this.latestState) this.sendStateTo(conn.peer, this.latestState);
+        }
+        return;
+      }
+
       if (msg.type === 'ping') {
         if (conn.open) conn.send({ type: 'pong', t: msg.t });
       }
@@ -275,6 +291,8 @@ export class PeerNetwork {
 
           if (msg.type === 'gameStart') {
             this.inGame = true;
+            this.latestMaze = null;
+            this.latestState = null;
             if (msg.players) this.roomPlayers = msg.players;
             if (msg.matchConfig) this.matchConfig = msg.matchConfig;
             this.handlers.onGameStart?.({
@@ -286,16 +304,20 @@ export class PeerNetwork {
 
           if (msg.type === 'returnToLobby') {
             this.inGame = false;
+            this.latestMaze = null;
+            this.latestState = null;
             this.handlers.onReturnToLobby?.();
             return;
           }
 
           if (msg.type === 'maze') {
+            this.latestMaze = msg.maze;
             this.handlers.onMaze?.(msg.maze);
             return;
           }
 
           if (msg.type === 'state') {
+            this.latestState = msg.state;
             this.handlers.onState?.(msg.state);
             return;
           }
@@ -428,10 +450,37 @@ export class PeerNetwork {
   }
 
   /**
+   * Guest requests the current maze and latest gameState from Host (prevents mount race conditions).
+   */
+  requestSync() {
+    if (this.role !== 'guest' || !this.hostConn || !this.hostConn.open) return;
+    this.hostConn.send({ type: 'requestSync' });
+  }
+
+  /**
+   * Host sends maze snapshot to a single Guest.
+   */
+  sendMazeTo(peerId, maze) {
+    if (this.role !== 'host') return;
+    const conn = this.hostConnections.get(peerId);
+    if (conn && conn.open) conn.send({ type: 'maze', maze });
+  }
+
+  /**
+   * Host sends gameState snapshot to a single Guest.
+   */
+  sendStateTo(peerId, state) {
+    if (this.role !== 'host') return;
+    const conn = this.hostConnections.get(peerId);
+    if (conn && conn.open) conn.send({ type: 'state', state });
+  }
+
+  /**
    * Host broadcasts maze walls once at the start of each round.
    */
   broadcastMaze(maze) {
     if (this.role !== 'host') return;
+    this.latestMaze = maze;
     const payload = { type: 'maze', maze };
     for (const conn of this.hostConnections.values()) {
       if (conn.open) conn.send(payload);
@@ -443,6 +492,7 @@ export class PeerNetwork {
    */
   broadcastState(state) {
     if (this.role !== 'host') return;
+    this.latestState = state;
     const payload = { type: 'state', state };
     for (const conn of this.hostConnections.values()) {
       if (conn.open) conn.send(payload);
@@ -487,5 +537,7 @@ export class PeerNetwork {
     this.inGame = false;
     this.roomPlayers = [];
     this.pingMs = 0;
+    this.latestMaze = null;
+    this.latestState = null;
   }
 }

@@ -56,6 +56,8 @@ export function Arena({
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const onBackToLobbyRef = useRef(onBackToLobby);
+  onBackToLobbyRef.current = onBackToLobby;
 
   const isOnline = mode !== 'local';
   const isHost = mode === 'online-host';
@@ -159,6 +161,10 @@ export function Arena({
           guestInputsRef.current.delete(guest.id);
           guestLastShootSeqRef.current.delete(guest.id);
           showNotice(`${guest.name} đã rời phòng. Trận đấu vẫn tiếp tục!`);
+        },
+        onSyncRequest: (peerId) => {
+          network.sendMazeTo(peerId, engine.getMazeSnapshot());
+          network.sendStateTo(peerId, engine.getRenderState());
         },
       });
       syncMazeIfNeeded();
@@ -268,19 +274,49 @@ export function Arena({
   useEffect(() => {
     if (!isGuest || !network) return;
 
-    guestMazeRef.current = null;
-    guestTargetStateRef.current = null;
+    // Hydrate immediately from any cached packets received before Arena mounted
+    guestMazeRef.current = network.latestMaze || null;
+    guestTargetStateRef.current = network.latestState || null;
     guestDisplayTanksRef.current.clear();
     setHostDisconnected(false);
     setPingMs(network.pingMs || 0);
+
+    const applyCanvasSizeFromMaze = (maze) => {
+      if (!maze || !canvasRef.current) return;
+      const targetW = maze.width + 20;
+      const targetH = maze.height + 20;
+      if (canvasRef.current.width !== targetW || canvasRef.current.height !== targetH) {
+        canvasRef.current.width = targetW;
+        canvasRef.current.height = targetH;
+      }
+    };
+
+    if (guestMazeRef.current) {
+      applyCanvasSizeFromMaze(guestMazeRef.current);
+    }
+    if (guestTargetStateRef.current) {
+      setHud(extractHudFromState(guestTargetStateRef.current));
+    }
+
+    let syncRetryTimer = null;
+    const stopSyncRetryIfReady = () => {
+      if (guestMazeRef.current && guestTargetStateRef.current && syncRetryTimer) {
+        clearInterval(syncRetryTimer);
+        syncRetryTimer = null;
+      }
+    };
 
     network.setHandlers({
       onMaze: (maze) => {
         guestMazeRef.current = maze;
         guestDisplayTanksRef.current.clear();
+        applyCanvasSizeFromMaze(maze);
+        stopSyncRetryIfReady();
       },
       onState: (state) => {
         guestTargetStateRef.current = state;
+        setHud(extractHudFromState(state));
+        stopSyncRetryIfReady();
       },
       onPingUpdate: (rtt) => {
         setPingMs(rtt);
@@ -289,9 +325,21 @@ export function Arena({
         setHostDisconnected(true);
       },
       onReturnToLobby: () => {
-        onBackToLobby();
+        onBackToLobbyRef.current?.();
       },
     });
+
+    // Request immediate full sync (maze + latest state) from Host on mount
+    network.requestSync();
+    if (!guestMazeRef.current || !guestTargetStateRef.current) {
+      syncRetryTimer = setInterval(() => {
+        if (!guestMazeRef.current || !guestTargetStateRef.current) {
+          network.requestSync();
+        } else {
+          stopSyncRetryIfReady();
+        }
+      }, 300);
+    }
 
     let rafId = 0;
     let lastHudSync = 0;
@@ -318,15 +366,21 @@ export function Arena({
         }
       }
 
-      // 2. Smooth tank positions & angles between 30Hz Host packets and draw at 60 FPS
+      // 2. Update HUD as soon as state is present, and render Canvas once maze + state are ready
       const targetState = guestTargetStateRef.current;
       const maze = guestMazeRef.current;
+
+      if (targetState && now - lastHudSync > 70) {
+        setHud(extractHudFromState(targetState));
+        lastHudSync = now;
+      }
+
       if (targetState && maze) {
+        applyCanvasSizeFromMaze(maze);
         const displayMap = guestDisplayTanksRef.current;
         const smoothedTanks = targetState.tanks.map((t) => {
           const prev = displayMap.get(t.id);
           if (!prev || !t.alive || Math.hypot(t.x - prev.x, t.y - prev.y) > 95) {
-            // Snap on first frame, death, or Blink teleport
             displayMap.set(t.id, { x: t.x, y: t.y, angle: t.angle });
             return t;
           }
@@ -345,19 +399,17 @@ export function Arena({
             renderGame(ctx, { ...targetState, tanks: smoothedTanks }, maze);
           }
         }
-
-        if (now - lastHudSync > 70) {
-          setHud(extractHudFromState(targetState));
-          lastHudSync = now;
-        }
       }
 
       rafId = requestAnimationFrame(loop);
     };
 
     rafId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafId);
-  }, [isGuest, network, localKeys, onBackToLobby]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (syncRetryTimer) clearInterval(syncRetryTimer);
+    };
+  }, [isGuest, network, localKeys]);
 
   const handleRestartMatch = () => {
     if (!engineRef.current || isGuest) return;

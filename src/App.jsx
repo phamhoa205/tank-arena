@@ -165,6 +165,9 @@ export default function App() {
 
   const handleBackToLobby = () => {
     if (gameMode === 'online-guest') {
+      networkRef.current.latestMaze = null;
+      networkRef.current.latestState = null;
+      networkRef.current.setHandlers({ onMaze: null, onState: null });
       // If returning because host disconnected, reset room; if host returned everyone, stay in room
       if (!networkRef.current.hostConn || !networkRef.current.hostConn.open) {
         networkRef.current.disconnect();
@@ -173,6 +176,9 @@ export default function App() {
         attachLobbyHandlers();
       }
     } else if (gameMode === 'online-host') {
+      networkRef.current.latestMaze = null;
+      networkRef.current.latestState = null;
+      networkRef.current.setHandlers({ onGuestInput: null, onGuestLeft: null, onSyncRequest: null });
       attachLobbyHandlers();
     }
     setScreen('lobby');
