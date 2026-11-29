@@ -364,3 +364,26 @@ export function findNearestClearPosition(targetX, targetY, radius, walls, arenaW
 
   return { x: probe.x, y: probe.y };
 }
+
+/**
+ * Computes the endpoint where a straight ray from (x, y) along `angle` exits the arena bounds [0..width] x [0..height].
+ * Ignores all interior walls (used for Railgun warning line and piercing beam).
+ */
+export function rayToArenaEdge(x, y, angle, width, height) {
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  let tMin = Infinity;
+
+  if (dx > 1e-6) tMin = Math.min(tMin, (width - x) / dx);
+  else if (dx < -1e-6) tMin = Math.min(tMin, (0 - x) / dx);
+
+  if (dy > 1e-6) tMin = Math.min(tMin, (height - y) / dy);
+  else if (dy < -1e-6) tMin = Math.min(tMin, (0 - y) / dy);
+
+  if (!Number.isFinite(tMin) || tMin < 0) tMin = Math.hypot(width, height);
+  return {
+    x: x + dx * tMin,
+    y: y + dy * tMin,
+    length: tMin,
+  };
+}

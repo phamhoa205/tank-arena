@@ -15,13 +15,13 @@ export const TANK_FORWARD_SPEED = 162;
 export const TANK_BACKWARD_SPEED = 112;
 export const TANK_TURN_SPEED = 3.7; // rad/s
 
-// Normal bullet physics
+// Thông số đạn thường (có thể tự chỉnh tại đây)
 export const BULLET_RADIUS = 4;
 export const BULLET_SPEED = 305;
-export const BULLET_LIFETIME = 6.5;
-export const BULLET_MAX_BOUNCES = 7;
+export const FIRE_COOLDOWN = 0.55;      // Thời gian hồi giữa mỗi phát bắn đạn thường (giây)
+export const BULLET_LIFETIME = 8.5;     // Thời gian tồn tại tối đa của đạn thường trên map (giây)
+export const BULLET_MAX_BOUNCES = 8;    // Số lần nảy tường tối đa của đạn thường
 export const MAX_BULLETS_PER_TANK = 5;
-export const FIRE_COOLDOWN = 0.28;
 export const SELF_IMMUNITY_TIME = 0.16;
 
 // Weapon & Item constants
@@ -65,10 +65,16 @@ export const MISSILE_RADIUS = 6;
 export const SPEED_BOOST_DURATION = 6.0;
 export const SPEED_BOOST_MULTIPLIER = 1.5;
 
+export const RAILGUN_CHARGE_TIME = 0.7;
+export const RAILGUN_TURN_FACTOR = 0.3; // Giảm 70% tốc độ xoay khi đang tụ năng lượng
+export const RAILGUN_BEAM_WIDTH = 16;
+export const RAILGUN_EFFECT_DURATION = 0.45;
+export const RAILGUN_SHAKE_DURATION = 0.2;
+
 export const FIXED_DT = 1 / 60;
 export const ROUND_END_DELAY = 2.0;
 
-// All 8 item definitions
+// All 9 item definitions
 export const ITEM_TYPES = [
   'laser',
   'bomb',
@@ -78,6 +84,7 @@ export const ITEM_TYPES = [
   'shotgun',
   'missile',
   'speed',
+  'railgun',
 ];
 
 export const ITEMS_META = {
@@ -153,6 +160,15 @@ export const ITEMS_META = {
     bg: '#F0FDF4',
     desc: 'Kích hoạt ngay khi ăn: +50% tốc độ chạy và xoay trong 6 giây kèm vệt sáng.',
   },
+  railgun: {
+    id: 'railgun',
+    name: 'Railgun',
+    shortName: 'RAILGUN',
+    kind: 'weapon',
+    color: '#06B6D4',
+    bg: '#ECFEFF',
+    desc: 'Tụ năng lượng 0.7s (tia cảnh báo xuyên tường) rồi khai hỏa luồng đại bác xuyên toàn bộ mê cung.',
+  },
 };
 
 export const INITIAL_PLAYERS = [
@@ -161,6 +177,7 @@ export const INITIAL_PLAYERS = [
     name: 'Người chơi 1',
     color: '#EF4444', // Red
     enabled: true,
+    mouseControl: false,
     keys: {
       forward: 'KeyW',
       backward: 'KeyS',
@@ -208,11 +225,21 @@ export const COLOR_SWATCHES = [
   '#F97316', // Orange
 ];
 
+export function mouseButtonToCode(button) {
+  if (button === 0) return 'MouseLeft';
+  if (button === 1) return 'MouseMiddle';
+  if (button === 2) return 'MouseRight';
+  return null;
+}
+
 /**
- * Formats a KeyboardEvent.code string into a clean human-readable keycap label.
+ * Formats a KeyboardEvent.code or Mouse button code into a clean human-readable label.
  */
 export function formatKeyCode(code) {
   if (!code) return '—';
+  if (code === 'MouseLeft') return 'Chuột trái';
+  if (code === 'MouseRight') return 'Chuột phải';
+  if (code === 'MouseMiddle') return 'Chuột giữa';
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);
   if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);

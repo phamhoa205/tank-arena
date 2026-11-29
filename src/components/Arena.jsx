@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { TankGameEngine, extractHudFromState } from '../engine/gameEngine.js';
 import { renderGame } from '../engine/renderer.js';
-import { FIXED_DT, ITEMS_META } from '../engine/constants.js';
+import { FIXED_DT, ITEMS_META, mouseButtonToCode } from '../engine/constants.js';
 import { normalizeAngle } from '../engine/physics.js';
 import { TankIcon } from './TankIcon.jsx';
 import { ItemIcon } from './ItemIcon.jsx';
@@ -58,6 +58,43 @@ function computeTouchInput(touchState, tankAngle, fireJustPressed) {
   return out;
 }
 
+/**
+ * Converts Mouse Control Mode (cursor position + MouseLeft/Right/Middle + W/S)
+ * into the exact 5 standard boolean inputs so it is 100% compatible with PeerJS.
+ */
+function computeMouseControlInput(mousePos, pressed, justPressed, tank) {
+  const out = {
+    forward: false,
+    backward: pressed.has('KeyS') || pressed.has('MouseMiddle'),
+    turnLeft: false,
+    turnRight: false,
+    shoot: pressed.has('MouseLeft'),
+    shootJustPressed: justPressed.has('MouseLeft'),
+  };
+
+  if (mousePos.active && tank && tank.alive) {
+    const dx = mousePos.x - tank.x;
+    const dy = mousePos.y - tank.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > 6) {
+      const targetAngle = Math.atan2(dy, dx);
+      const diff = normalizeAngle(targetAngle - tank.angle);
+      if (diff > 0.08) out.turnRight = true;
+      else if (diff < -0.08) out.turnLeft = true;
+    }
+
+    // Hold Right-Click or W to move forward; stop automatically when within 22px of cursor
+    if ((pressed.has('MouseRight') || pressed.has('KeyW')) && !out.backward && dist >= 22) {
+      out.forward = true;
+    }
+  } else if ((pressed.has('MouseRight') || pressed.has('KeyW')) && !out.backward) {
+    out.forward = true;
+  }
+
+  return out;
+}
+
 export function Arena({
   mode = 'local', // 'local' | 'online-host' | 'online-guest'
   players,
@@ -65,6 +102,7 @@ export function Arena({
   network = null,
   localPlayerId = null,
   localKeys = null,
+  localMouseControl = false,
   roomCode = null,
   onBackToLobby,
 }) {
@@ -80,6 +118,9 @@ export function Arena({
     reverse: false,
   });
   const touchFireJustPressedRef = useRef(false);
+
+  // Mouse cursor world position (scaled to maze coords 0..1040 x 0..720)
+  const mousePosRef = useRef({ x: 0, y: 0, active: false });
 
   // Online Host: latest guest inputs & last processed shootSeq per guest
   const guestInputsRef = useRef(new Map());
@@ -209,8 +250,23 @@ export function Arena({
     }
   }, [isGuest]);
 
-  // Global keyboard listeners (Esc toggles Menu in all modes)
+  // Global keyboard & mouse listeners (Esc toggles Menu in all modes)
   useEffect(() => {
+    const updateMouseWorldPos = (e) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      // Subtract 10px renderer padding to match exact maze coordinates
+      mousePosRef.current = {
+        x: (e.clientX - rect.left) * scaleX - 10,
+        y: (e.clientY - rect.top) * scaleY - 10,
+        active: true,
+      };
+    };
+
     const handleKeyDown = (e) => {
       if (e.code === 'Escape') {
         e.preventDefault();
@@ -238,6 +294,40 @@ export function Arena({
       pressedKeysRef.current.delete(e.code);
     };
 
+    const handleMouseDown = (e) => {
+      // Ignore clicks on UI buttons / modals
+      if (e.target?.closest?.('button, input, a')) return;
+      const mCode = mouseButtonToCode(e.button);
+      if (!mCode) return;
+
+      updateMouseWorldPos(e);
+      if (mCode === 'MouseRight' || mCode === 'MouseMiddle') {
+        e.preventDefault();
+      }
+
+      if (!pressedKeysRef.current.has(mCode)) {
+        justPressedKeysRef.current.add(mCode);
+        const guestMouseFire =
+          isGuest &&
+          ((localMouseControl && mCode === 'MouseLeft') ||
+            (localKeys && localKeys.shoot === mCode));
+        if (guestMouseFire) {
+          guestShootSeqRef.current += 1;
+        }
+      }
+      pressedKeysRef.current.add(mCode);
+    };
+
+    const handleMouseUp = (e) => {
+      const mCode = mouseButtonToCode(e.button);
+      if (!mCode) return;
+      pressedKeysRef.current.delete(mCode);
+    };
+
+    const handleMouseMove = (e) => {
+      updateMouseWorldPos(e);
+    };
+
     const handleBlur = () => {
       pressedKeysRef.current.clear();
       justPressedKeysRef.current.clear();
@@ -250,13 +340,19 @@ export function Arena({
 
     window.addEventListener('keydown', handleKeyDown, { passive: false });
     window.addEventListener('keyup', handleKeyUp, { passive: false });
+    window.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('blur', handleBlur);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [boundKeyCodes, isGuest, localKeys]);
+  }, [boundKeyCodes, isGuest, localKeys, localMouseControl]);
 
   // --- LOCAL & ONLINE HOST LOOP ---
   useEffect(() => {
@@ -329,27 +425,33 @@ export function Arena({
                 shoot: pressed.has(p.keys.shoot),
                 shootJustPressed: justPressed.has(p.keys.shoot),
               };
-              // Allow touch controls to drive Player 1 in Local mode
+              // Allow touch controls & optional Mouse Control Mode to drive Player 1 in Local mode
               if (idx === 0) {
                 const tank = engine.tanks.find((t) => t.id === p.id);
                 const tc = computeTouchInput(touchStateRef.current, tank?.angle, touchJustFired);
+                const mc = p.mouseControl
+                  ? computeMouseControlInput(mousePosRef.current, pressed, justPressed, tank)
+                  : { forward: false, backward: false, turnLeft: false, turnRight: false, shoot: false, shootJustPressed: false };
                 inputMap.set(p.id, {
-                  forward: kb.forward || tc.forward,
-                  backward: kb.backward || tc.backward,
-                  turnLeft: kb.turnLeft || tc.turnLeft,
-                  turnRight: kb.turnRight || tc.turnRight,
-                  shoot: kb.shoot || tc.shoot,
-                  shootJustPressed: kb.shootJustPressed || tc.shootJustPressed,
+                  forward: (p.mouseControl ? mc.forward : kb.forward) || tc.forward,
+                  backward: (p.mouseControl ? mc.backward : kb.backward) || tc.backward,
+                  turnLeft: (p.mouseControl ? mc.turnLeft : kb.turnLeft) || tc.turnLeft,
+                  turnRight: (p.mouseControl ? mc.turnRight : kb.turnRight) || tc.turnRight,
+                  shoot: (p.mouseControl ? mc.shoot : kb.shoot) || tc.shoot,
+                  shootJustPressed: (p.mouseControl ? mc.shootJustPressed : kb.shootJustPressed) || tc.shootJustPressed,
                 });
               } else {
                 inputMap.set(p.id, kb);
               }
             }
           } else if (isHost) {
-            // Host's own tank input (keyboard + touch merged)
+            // Host's own tank input (keyboard / mouse control + touch merged)
             if (localPlayerId) {
               const tank = engine.tanks.find((t) => t.id === localPlayerId);
               const tc = computeTouchInput(touchStateRef.current, tank?.angle, touchJustFired);
+              const mc = localMouseControl
+                ? computeMouseControlInput(mousePosRef.current, pressed, justPressed, tank)
+                : null;
               const kb = localKeys
                 ? {
                     forward: pressed.has(localKeys.forward),
@@ -361,13 +463,14 @@ export function Arena({
                   }
                 : { forward: false, backward: false, turnLeft: false, turnRight: false, shoot: false, shootJustPressed: false };
 
+              const base = mc || kb;
               inputMap.set(localPlayerId, {
-                forward: kb.forward || tc.forward,
-                backward: kb.backward || tc.backward,
-                turnLeft: kb.turnLeft || tc.turnLeft,
-                turnRight: kb.turnRight || tc.turnRight,
-                shoot: kb.shoot || tc.shoot,
-                shootJustPressed: kb.shootJustPressed || tc.shootJustPressed,
+                forward: base.forward || tc.forward,
+                backward: base.backward || tc.backward,
+                turnLeft: base.turnLeft || tc.turnLeft,
+                turnRight: base.turnRight || tc.turnRight,
+                shoot: base.shoot || tc.shoot,
+                shootJustPressed: base.shootJustPressed || tc.shootJustPressed,
               });
             }
 
@@ -424,7 +527,7 @@ export function Arena({
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [mode, isGuest, isHost, activePlayers, matchConfig, network, localPlayerId, localKeys, showNotice]);
+  }, [mode, isGuest, isHost, activePlayers, matchConfig, network, localPlayerId, localKeys, localMouseControl, showNotice]);
 
   // --- ONLINE GUEST LOOP (Keyboard + Touch Input Sender + Smoothed State Renderer) ---
   useEffect(() => {
@@ -500,10 +603,13 @@ export function Arena({
       const targetState = guestTargetStateRef.current;
       const maze = guestMazeRef.current;
 
-      // 1. Merge Guest keyboard + Virtual Joystick / Touch Buttons -> send standard 5-boolean input
+      // 1. Merge Guest keyboard / mouse control + Virtual Joystick -> send standard 5-boolean input
       const pressed = pressedKeysRef.current;
       const myTank = targetState?.tanks?.find((t) => t.id === localPlayerId);
       const tc = computeTouchInput(touchStateRef.current, myTank?.angle, false);
+      const mc = localMouseControl
+        ? computeMouseControlInput(mousePosRef.current, pressed, justPressedKeysRef.current, myTank)
+        : null;
       const kb = localKeys
         ? {
             forward: pressed.has(localKeys.forward),
@@ -514,12 +620,13 @@ export function Arena({
           }
         : { forward: false, backward: false, turnLeft: false, turnRight: false, shoot: false };
 
+      const base = mc || kb;
       const input = {
-        forward: kb.forward || tc.forward,
-        backward: kb.backward || tc.backward,
-        turnLeft: kb.turnLeft || tc.turnLeft,
-        turnRight: kb.turnRight || tc.turnRight,
-        shoot: kb.shoot || tc.shoot,
+        forward: base.forward || tc.forward,
+        backward: base.backward || tc.backward,
+        turnLeft: base.turnLeft || tc.turnLeft,
+        turnRight: base.turnRight || tc.turnRight,
+        shoot: base.shoot || tc.shoot,
         shootSeq: guestShootSeqRef.current,
       };
       const sig = `${input.forward ? 1 : 0}${input.backward ? 1 : 0}${input.turnLeft ? 1 : 0}${input.turnRight ? 1 : 0}${input.shoot ? 1 : 0}:${input.shootSeq}`;
@@ -569,7 +676,7 @@ export function Arena({
       cancelAnimationFrame(rafId);
       if (syncRetryTimer) clearInterval(syncRetryTimer);
     };
-  }, [isGuest, network, localKeys, localPlayerId]);
+  }, [isGuest, network, localKeys, localPlayerId, localMouseControl]);
 
   const handleRestartMatch = () => {
     if (!engineRef.current || isGuest) return;
@@ -597,7 +704,10 @@ export function Arena({
       : 'text-red-700 bg-red-50 border-red-200';
 
   return (
-    <div className="arena-touch-lock flex h-dvh w-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      className="arena-touch-lock flex h-dvh w-screen flex-col overflow-hidden bg-slate-100 text-slate-900"
+    >
       {/* Adaptive Top HUD (Ultra-slim on landscape mobile to maximize maze height) */}
       <header
         className={`flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 backdrop-blur-xs ${
@@ -697,7 +807,9 @@ export function Arena({
                     )}
                   </div>
                   <div className="mt-0.5 flex items-center gap-1 text-[10px] font-bold">
-                    {p.hasFlyingBomb ? (
+                    {p.railgunCharging ? (
+                      <span className="text-cyan-600">RAILGUN: TỤ NĂNG LƯỢNG!</span>
+                    ) : p.hasFlyingBomb ? (
                       <span className="text-orange-600">BOM: Bấm bắn để nổ!</span>
                     ) : p.gatlingActive ? (
                       <span className="text-amber-600">GATLING</span>

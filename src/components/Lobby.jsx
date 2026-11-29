@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Monitor,
   Globe,
+  Mouse,
 } from 'lucide-react';
 import { TankIcon } from './TankIcon.jsx';
 import { ItemIcon } from './ItemIcon.jsx';
@@ -19,6 +20,7 @@ import {
   ITEM_TYPES,
   ITEMS_META,
   formatKeyCode,
+  mouseButtonToCode,
 } from '../engine/constants.js';
 
 const KEY_ACTIONS = [
@@ -64,23 +66,14 @@ export function Lobby({
   useEffect(() => {
     if (!listening || lobbyTab !== 'local') return;
 
-    const handleKeyDown = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-
-      if (e.code === 'Escape') {
-        setListening(null);
-        setKeyError(null);
-        return;
-      }
-
+    const assignCode = (code) => {
       for (const p of players) {
         for (const [act, assignedCode] of Object.entries(p.keys)) {
           if (p.id === listening.playerId && act === listening.actionKey) continue;
-          if (assignedCode === e.code) {
+          if (assignedCode === code) {
             const actLabel = KEY_ACTIONS.find((a) => a.key === act)?.label || act;
             setKeyError(
-              `Phím "${formatKeyCode(e.code)}" đã được gán cho ${p.name} (${actLabel}). Vui lòng chọn phím khác!`
+              `Nút "${formatKeyCode(code)}" đã được gán cho ${p.name} (${actLabel}). Vui lòng chọn phím/nút khác!`
             );
             return;
           }
@@ -90,7 +83,7 @@ export function Lobby({
       setPlayers((prev) =>
         prev.map((p) =>
           p.id === listening.playerId
-            ? { ...p, keys: { ...p.keys, [listening.actionKey]: e.code } }
+            ? { ...p, keys: { ...p.keys, [listening.actionKey]: code } }
             : p
         )
       );
@@ -98,8 +91,42 @@ export function Lobby({
       setKeyError(null);
     };
 
+    const handleKeyDown = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.code === 'Escape') {
+        setListening(null);
+        setKeyError(null);
+        return;
+      }
+      assignCode(e.code);
+    };
+
+    const handleMouseDown = (e) => {
+      const mCode = mouseButtonToCode(e.button);
+      if (!mCode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      assignCode(mCode);
+    };
+
+    const handleContextMenu = (e) => {
+      e.preventDefault();
+    };
+
     window.addEventListener('keydown', handleKeyDown, { capture: true });
-    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
+    window.addEventListener('contextmenu', handleContextMenu, { capture: true });
+    const mouseTimer = setTimeout(() => {
+      window.addEventListener('mousedown', handleMouseDown, { capture: true });
+    }, 0);
+
+    return () => {
+      clearTimeout(mouseTimer);
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
+      window.removeEventListener('mousedown', handleMouseDown, { capture: true });
+      window.removeEventListener('contextmenu', handleContextMenu, { capture: true });
+    };
   }, [listening, lobbyTab, players, setPlayers]);
 
   const handleTogglePlayer = (id) => {
@@ -145,7 +172,7 @@ export function Lobby({
                 TANK ARENA
               </h1>
               <p className="text-xs font-medium text-slate-500">
-                Đấu xe tăng đối kháng 2–3 người · Local 1 bàn phím & Online P2P · 8 Item đặc biệt
+                Đấu xe tăng đối kháng 2–3 người · Local & Online P2P · 9 Item đặc biệt
               </p>
             </div>
           </div>
@@ -380,12 +407,45 @@ export function Lobby({
                                   {label}
                                 </span>
                                 <span className="mt-0.5 text-xs font-black">
-                                  {isListening ? 'Nhấn phím...' : formatKeyCode(p.keys[key])}
+                                  {isListening ? 'Nhấn phím/chuột...' : formatKeyCode(p.keys[key])}
                                 </span>
                               </button>
                             );
                           })}
                         </div>
+
+                        {/* Mouse Control Mode toggle for Player 1 */}
+                        {index === 0 && (
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                            <div className="flex items-center gap-2">
+                              <Mouse className="h-4 w-4 text-slate-700" />
+                              <div>
+                                <div className="text-xs font-extrabold text-slate-800">
+                                  Điều khiển bằng chuột
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  Di chuột xoay nòng · Chuột trái: Bắn · Chuột phải / W: Tiến · S / Chuột giữa: Lùi
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!p.enabled}
+                              onClick={() =>
+                                handleUpdatePlayer(p.id, { mouseControl: !p.mouseControl })
+                              }
+                              className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                                p.mouseControl ? 'bg-blue-600' : 'bg-slate-300'
+                              }`}
+                            >
+                              <span
+                                className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition ${
+                                  p.mouseControl ? 'left-5.5' : 'left-0.5'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -490,7 +550,7 @@ export function Lobby({
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-slate-700" />
               <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800">
-                Hướng dẫn 8 loại Item trên bản đồ
+                Hướng dẫn 9 loại Item trên bản đồ
               </h2>
             </div>
             <span className="text-xs text-slate-500">

@@ -33,6 +33,11 @@ import {
   MISSILE_RADIUS,
   MISSILE_SPEED,
   MISSILE_TURN_SPEED,
+  RAILGUN_BEAM_WIDTH,
+  RAILGUN_CHARGE_TIME,
+  RAILGUN_EFFECT_DURATION,
+  RAILGUN_SHAKE_DURATION,
+  RAILGUN_TURN_FACTOR,
   ROUND_END_DELAY,
   SHIELD_INVULN_AFTER_BREAK,
   SHOTGUN_LIFETIME,
@@ -54,6 +59,7 @@ import {
   computeProjectileSpawn,
   findNearestClearPosition,
   normalizeAngle,
+  rayToArenaEdge,
   resolveTankTankCollisions,
   resolveTankWalls,
   segmentHitsCircle,
@@ -89,9 +95,11 @@ export class TankGameEngine {
     this.missiles = [];    // BFS homing missiles
     this.items = [];       // map pickups
     this.laserBeams = [];  // transient fired laser VFX
+    this.railgunBeams = []; // transient fired railgun VFX
     this.particles = [];   // sparks, explosions, shatter
     this.rings = [];       // expanding shockwaves / blink portals
     this.trails = [];      // speed boost afterimage dots
+    this.screenShake = 0;  // transient camera shake timer
 
     this.itemSpawnTimer = 0;
     this.time = 0;
@@ -118,12 +126,13 @@ export class TankGameEngine {
         cooldown: 0,
         alive: true,
         // Special weapon & buffs
-        weapon: null,          // null | 'laser' | 'bomb' | 'gatling' | 'blink' | 'shotgun' | 'missile'
+        weapon: null,          // null | 'laser' | 'bomb' | 'gatling' | 'blink' | 'shotgun' | 'missile' | 'railgun'
         shield: false,
         invulnTimer: 0,
         speedTimer: 0,
         gatlingTimer: 0,
         gatlingFireTimer: 0,
+        railgunCharge: 0,
         trailTimer: 0,
       };
     });
@@ -134,9 +143,11 @@ export class TankGameEngine {
     this.missiles = [];
     this.items = [];
     this.laserBeams = [];
+    this.railgunBeams = [];
     this.particles = [];
     this.rings = [];
     this.trails = [];
+    this.screenShake = 0;
 
     this.phase = 'playing';
     this.roundEndTimer = 0;
@@ -215,6 +226,7 @@ export class TankGameEngine {
         invulnTimer: r2(t.invulnTimer),
         speedTimer: r2(t.speedTimer),
         gatlingTimer: r2(t.gatlingTimer),
+        railgunCharge: r2(t.railgunCharge),
       })),
       bullets: this.bullets.map((b) => ({
         x: r1(b.x),
@@ -252,6 +264,15 @@ export class TankGameEngine {
         life: r2(lb.life),
         maxLife: lb.maxLife,
       })),
+      railgunBeams: this.railgunBeams.map((rb) => ({
+        x1: r1(rb.x1),
+        y1: r1(rb.y1),
+        x2: r1(rb.x2),
+        y2: r1(rb.y2),
+        life: r2(rb.life),
+        maxLife: rb.maxLife,
+      })),
+      screenShake: r2(this.screenShake),
       particles: this.particles.map((p) => ({
         x: r1(p.x),
         y: r1(p.y),
@@ -429,14 +450,18 @@ export class TankGameEngine {
       }
     }
 
-    // 2. If Gatling is currently active, it auto-fires in step() — ignore manual fire
-    if (tank.gatlingTimer > 0) return;
+    // 2. If Gatling or Railgun charge is currently active, ignore manual fire
+    if (tank.gatlingTimer > 0 || tank.railgunCharge > 0) return;
 
     // 3. Special weapons trigger on fresh press (or held if ready)
     if (tank.weapon) {
       if (!shootJustPressed) return;
 
       switch (tank.weapon) {
+        case 'railgun':
+          tank.railgunCharge = RAILGUN_CHARGE_TIME;
+          tank.weapon = null;
+          return;
         case 'laser':
           this.fireLaser(tank);
           tank.weapon = null;
@@ -646,6 +671,42 @@ export class TankGameEngine {
     );
   }
 
+  fireRailgun(tank) {
+    const startX = tank.x + Math.cos(tank.angle) * TANK_BARREL_LENGTH;
+    const startY = tank.y + Math.sin(tank.angle) * TANK_BARREL_LENGTH;
+    const edge = rayToArenaEdge(startX, startY, tank.angle, this.maze.width, this.maze.height);
+
+    this.railgunBeams.push({
+      x1: startX,
+      y1: startY,
+      x2: edge.x,
+      y2: edge.y,
+      life: RAILGUN_EFFECT_DURATION,
+      maxLife: RAILGUN_EFFECT_DURATION,
+    });
+
+    this.screenShake = RAILGUN_SHAKE_DURATION;
+    this.spawnRing(startX, startY, '#06B6D4', 4, 34, 0.3, 3.5);
+
+    // Sparks along the piercing beam path
+    const steps = Math.max(6, Math.floor(edge.length / 42));
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps;
+      const sx = startX + (edge.x - startX) * f;
+      const sy = startY + (edge.y - startY) * f;
+      this.spawnParticles(sx, sy, i % 2 === 0 ? '#22D3EE' : '#A855F7', 3, 30, 120, 0.35, 1.8, 3.5);
+    }
+
+    // Pierces all walls and hits every alive enemy along the thick beam (never self-damages)
+    const halfWidth = RAILGUN_BEAM_WIDTH / 2;
+    for (const t of this.tanks) {
+      if (!t.alive || t.id === tank.id) continue;
+      if (segmentHitsCircle(startX, startY, edge.x, edge.y, t.x, t.y, t.radius + halfWidth)) {
+        this.damageTank(t);
+      }
+    }
+  }
+
   fireMissile(tank) {
     const spawn = computeProjectileSpawn(tank, TANK_BARREL_LENGTH + 2, MISSILE_RADIUS, this.maze.walls);
     let ang = tank.angle;
@@ -708,9 +769,19 @@ export class TankGameEngine {
         }
       }
 
-      if (input.turnLeft) tank.angle -= TANK_TURN_SPEED * speedMult * dt;
-      if (input.turnRight) tank.angle += TANK_TURN_SPEED * speedMult * dt;
+      const turnFactor = tank.railgunCharge > 0 ? RAILGUN_TURN_FACTOR : 1;
+      if (input.turnLeft) tank.angle -= TANK_TURN_SPEED * speedMult * turnFactor * dt;
+      if (input.turnRight) tank.angle += TANK_TURN_SPEED * speedMult * turnFactor * dt;
       tank.angle = normalizeAngle(tank.angle);
+
+      // Railgun charging countdown -> fire when complete
+      if (tank.railgunCharge > 0) {
+        tank.railgunCharge = Math.max(0, tank.railgunCharge - dt);
+        if (tank.railgunCharge <= 0) {
+          this.fireRailgun(tank);
+          tank.cooldown = 0.35;
+        }
+      }
 
       let moveSpeed = 0;
       if (input.forward && !input.backward) moveSpeed = TANK_FORWARD_SPEED * speedMult;
@@ -966,6 +1037,15 @@ export class TankGameEngine {
       if (this.laserBeams[i].life <= 0) this.laserBeams.splice(i, 1);
     }
 
+    for (let i = this.railgunBeams.length - 1; i >= 0; i--) {
+      this.railgunBeams[i].life -= dt;
+      if (this.railgunBeams[i].life <= 0) this.railgunBeams.splice(i, 1);
+    }
+
+    if (this.screenShake > 0) {
+      this.screenShake = Math.max(0, this.screenShake - dt);
+    }
+
     for (let i = this.trails.length - 1; i >= 0; i--) {
       this.trails[i].life -= dt;
       if (this.trails[i].life <= 0) this.trails.splice(i, 1);
@@ -1004,6 +1084,7 @@ export function extractHudFromState(state) {
       score: t.score || 0,
       weapon: t.weapon,
       gatlingActive: t.gatlingTimer > 0,
+      railgunCharging: t.railgunCharge > 0,
       shield: t.shield,
       speedActive: t.speedTimer > 0,
       hasFlyingBomb: state.bombs.some((b) => b.ownerId === t.id),

@@ -8,6 +8,7 @@ import {
   Sparkles,
   Navigation,
   FastForward,
+  Target,
 } from 'lucide-react';
 import { ITEMS_META } from '../engine/constants.js';
 
@@ -20,6 +21,7 @@ const ICON_MAP = {
   shotgun: Sparkles,
   missile: Navigation,
   speed: FastForward,
+  railgun: Target,
 };
 
 export function ItemIcon({ type, size = 16, className = '' }) {

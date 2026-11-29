@@ -7,6 +7,7 @@ import { PeerNetwork } from './network/peerNetwork.js';
 const DEFAULT_ONLINE_PROFILE = {
   name: `Player ${Math.floor(10 + Math.random() * 89)}`,
   color: '#EF4444',
+  mouseControl: false,
   keys: {
     forward: 'KeyW',
     backward: 'KeyS',
@@ -204,6 +205,7 @@ export default function App() {
         network={networkRef.current}
         localPlayerId={roomState.localId}
         localKeys={onlineProfile.keys}
+        localMouseControl={Boolean(onlineProfile.mouseControl)}
         roomCode={roomState.roomCode}
         onBackToLobby={handleBackToLobby}
       />
