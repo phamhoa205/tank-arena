@@ -172,7 +172,7 @@ export function Lobby({
                 TANK ARENA
               </h1>
               <p className="text-xs font-medium text-slate-500">
-                Đấu xe tăng đối kháng · Local 2–3 người & Online 2–6 người · 9 Item đặc biệt
+                Đấu xe tăng đối kháng · Local 2–3 người & Online 2–6 người · 8 Item đặc biệt
               </p>
             </div>
           </div>
@@ -550,7 +550,7 @@ export function Lobby({
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-slate-700" />
               <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800">
-                Hướng dẫn 9 loại Item trên bản đồ
+                Hướng dẫn 8 loại Item trên bản đồ
               </h2>
             </div>
             <span className="text-xs text-slate-500">

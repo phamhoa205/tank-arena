@@ -14,12 +14,6 @@ import {
   BULLET_SPEED,
   CELL_SIZE,
   FIRE_COOLDOWN,
-  GATLING_BULLET_LIFETIME,
-  GATLING_BULLET_RADIUS,
-  GATLING_BULLET_SPEED,
-  GATLING_DURATION,
-  GATLING_INTERVAL,
-  GATLING_SPREAD,
   ITEM_MAX_ON_MAP,
   ITEM_RADIUS,
   ITEM_SPAWN_MAX,
@@ -129,12 +123,10 @@ export class TankGameEngine {
         cooldown: 0,
         alive: true,
         // Special weapon & buffs
-        weapon: null,          // null | 'laser' | 'bomb' | 'gatling' | 'blink' | 'shotgun' | 'missile' | 'railgun'
+        weapon: null,          // null | 'laser' | 'bomb' | 'blink' | 'shotgun' | 'missile' | 'railgun'
         shield: false,
         invulnTimer: 0,
         speedTimer: 0,
-        gatlingTimer: 0,
-        gatlingFireTimer: 0,
         trailTimer: 0,
       };
     });
@@ -227,7 +219,6 @@ export class TankGameEngine {
         shield: t.shield,
         invulnTimer: r2(t.invulnTimer),
         speedTimer: r2(t.speedTimer),
-        gatlingTimer: r2(t.gatlingTimer),
       })),
       bullets: this.bullets.map((b) => ({
         x: r1(b.x),
@@ -433,9 +424,8 @@ export class TankGameEngine {
     } else if (item.type === 'speed') {
       tank.speedTimer = SPEED_BOOST_DURATION;
     } else {
-      // Weapon item replaces any currently held special weapon (and cancels active gatling if replaced)
+      // Weapon item replaces any currently held special weapon
       tank.weapon = item.type;
-      tank.gatlingTimer = 0;
     }
   }
 
@@ -451,10 +441,7 @@ export class TankGameEngine {
       }
     }
 
-    // 2. If Gatling is currently active, it auto-fires in step() — ignore manual fire
-    if (tank.gatlingTimer > 0) return;
-
-    // 3. Special weapons trigger on fresh press (or held if ready)
+    // 2. Special weapons trigger on fresh press
     if (tank.weapon) {
       if (!shootJustPressed) return;
 
@@ -474,12 +461,6 @@ export class TankGameEngine {
           this.fireBomb(tank);
           tank.weapon = null;
           tank.cooldown = 0.25;
-          return;
-
-        case 'gatling':
-          tank.gatlingTimer = GATLING_DURATION;
-          tank.gatlingFireTimer = 0;
-          tank.weapon = null;
           return;
 
         case 'blink':
@@ -582,15 +563,13 @@ export class TankGameEngine {
 
   fireBomb(tank) {
     const spawn = computeProjectileSpawn(tank, TANK_BARREL_LENGTH + 2, BOMB_RADIUS, this.maze.walls);
-    let vx = Math.cos(tank.angle) * BOMB_SPEED;
-    let vy = Math.sin(tank.angle) * BOMB_SPEED;
+    // If fired point-blank into a wall, detonate immediately at impact
     if (spawn.bouncedImmediately) {
-      const dot = vx * spawn.nx + vy * spawn.ny;
-      if (dot < 0) {
-        vx -= 2 * dot * spawn.nx;
-        vy -= 2 * dot * spawn.ny;
-      }
+      this.detonateBomb({ x: spawn.x, y: spawn.y });
+      return;
     }
+    const vx = Math.cos(tank.angle) * BOMB_SPEED;
+    const vy = Math.sin(tank.angle) * BOMB_SPEED;
     this.bombs.push({
       x: spawn.x,
       y: spawn.y,
@@ -602,7 +581,7 @@ export class TankGameEngine {
       maxTime: BOMB_FUSE,
       age: 0,
       bounces: 0,
-      maxBounces: 99,
+      explodeOnWall: true,
     });
   }
 
@@ -786,26 +765,6 @@ export class TankGameEngine {
 
       resolveTankWalls(tank, this.maze.walls, this.maze.width, this.maze.height);
 
-      // Active Gatling auto-spray
-      if (tank.gatlingTimer > 0) {
-        tank.gatlingTimer = Math.max(0, tank.gatlingTimer - dt);
-        tank.gatlingFireTimer -= dt;
-        if (tank.gatlingFireTimer <= 0) {
-          tank.gatlingFireTimer = GATLING_INTERVAL;
-          const jitter = (Math.random() - 0.5) * GATLING_SPREAD;
-          this.spawnStandardBullet(
-            tank,
-            tank.angle + jitter,
-            GATLING_BULLET_SPEED,
-            GATLING_BULLET_RADIUS,
-            GATLING_BULLET_LIFETIME,
-            3,
-            'gatling',
-            '#B45309'
-          );
-        }
-      }
-
       // Firing / weapon activation
       this.fireTankWeapon(tank, Boolean(input.shoot), Boolean(input.shootJustPressed));
 
@@ -825,7 +784,7 @@ export class TankGameEngine {
       if (tank.alive) resolveTankWalls(tank, this.maze.walls, this.maze.width, this.maze.height);
     }
 
-    // 3. Step normal / shotgun / gatling bullets
+    // 3. Step normal & shotgun bullets
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
       const status = stepBouncingProjectile(
@@ -835,7 +794,7 @@ export class TankGameEngine {
         this.tanks,
         this.maze.width,
         this.maze.height,
-        (x, y, nx, ny) => this.spawnWallSparks(x, y, nx, ny, b.kind === 'gatling' ? '#F59E0B' : '#94A3B8'),
+        (x, y, nx, ny) => this.spawnWallSparks(x, y, nx, ny, '#94A3B8'),
         (hitTank) => {
           this.damageTank(hitTank);
           return true;
@@ -844,7 +803,7 @@ export class TankGameEngine {
       if (status !== 'alive') this.bullets.splice(i, 1);
     }
 
-    // 4. Step frag bombs
+    // 4. Step frag bombs (explodes immediately on wall hit, direct tank hit, or fuse end)
     for (let i = this.bombs.length - 1; i >= 0; i--) {
       const bomb = this.bombs[i];
       const status = stepBouncingProjectile(
@@ -854,10 +813,10 @@ export class TankGameEngine {
         this.tanks,
         this.maze.width,
         this.maze.height,
-        (x, y, nx, ny) => this.spawnWallSparks(x, y, nx, ny, '#F97316'),
-        null // Bombs detonate on timer or manual trigger
+        null,
+        () => true
       );
-      if (status === 'expired') {
+      if (status !== 'alive') {
         this.detonateBomb(bomb);
         this.bombs.splice(i, 1);
       }
@@ -1075,7 +1034,6 @@ export function extractHudFromState(state) {
       alive: t.alive,
       score: t.score || 0,
       weapon: t.weapon,
-      gatlingActive: t.gatlingTimer > 0,
       shield: t.shield,
       speedActive: t.speedTimer > 0,
       hasFlyingBomb: state.bombs.some((b) => b.ownerId === t.id),

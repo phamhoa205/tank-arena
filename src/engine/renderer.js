@@ -363,10 +363,8 @@ function drawTank(ctx, tank, time) {
   ctx.fill();
   ctx.stroke();
 
-  // Barrel (colored accent when holding special weapon or gatling active)
-  const weaponColor = tank.gatlingTimer > 0
-    ? '#CA8A04'
-    : tank.weapon
+  // Barrel (colored accent when holding special weapon)
+  const weaponColor = tank.weapon
     ? ITEMS_META[tank.weapon]?.color || '#0F172A'
     : '#0F172A';
   ctx.fillStyle = weaponColor;
@@ -406,9 +404,6 @@ function drawTankLabels(ctx, tank, hasFlyingBomb) {
   if (hasFlyingBomb) {
     badgeText = 'NỔ BOM';
     badgeColor = '#EA580C';
-  } else if (tank.gatlingTimer > 0) {
-    badgeText = `GATLING ${tank.gatlingTimer.toFixed(1)}s`;
-    badgeColor = '#CA8A04';
   } else if (tank.weapon && ITEMS_META[tank.weapon]) {
     badgeText = ITEMS_META[tank.weapon].shortName;
     badgeColor = ITEMS_META[tank.weapon].color;
@@ -487,17 +482,6 @@ function drawMapItem(ctx, item, time) {
       ctx.beginPath();
       ctx.moveTo(3, -3);
       ctx.quadraticCurveTo(6, -8, 8, -6);
-      ctx.stroke();
-      break;
-
-    case 'gatling':
-      ctx.beginPath();
-      ctx.moveTo(-6, -4);
-      ctx.lineTo(7, -4);
-      ctx.moveTo(-6, 0);
-      ctx.lineTo(7, 0);
-      ctx.moveTo(-6, 4);
-      ctx.lineTo(7, 4);
       ctx.stroke();
       break;
 

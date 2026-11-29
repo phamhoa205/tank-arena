@@ -207,6 +207,11 @@ export function stepBouncingProjectile(
 
       const dot = proj.vx * nx + proj.vy * ny;
       if (dot < 0) {
+        if (proj.explodeOnWall) {
+          proj.x = closestCp.x + nx * 2;
+          proj.y = closestCp.y + ny * 2;
+          return 'wallHit';
+        }
         proj.vx -= 2 * dot * nx;
         proj.vy -= 2 * dot * ny;
         proj.bounces += 1;

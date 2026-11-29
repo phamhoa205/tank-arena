@@ -811,8 +811,6 @@ export function Arena({
                   <div className="mt-0.5 flex items-center gap-1 text-[10px] font-bold">
                     {p.hasFlyingBomb ? (
                       <span className="text-orange-600">BOM: Bấm bắn để nổ!</span>
-                    ) : p.gatlingActive ? (
-                      <span className="text-amber-600">GATLING</span>
                     ) : weaponMeta ? (
                       <span className="inline-flex items-center gap-1" style={{ color: weaponMeta.color }}>
                         <ItemIcon type={weaponMeta.id} size={11} />

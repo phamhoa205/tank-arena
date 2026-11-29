@@ -21,8 +21,8 @@ export const TANK_TURN_SPEED = 3.7; // rad/s
 export const BULLET_RADIUS = 4;
 export const BULLET_SPEED = 305;
 export const FIRE_COOLDOWN = 0.55;      // Thời gian hồi giữa mỗi phát bắn đạn thường (giây)
-export const BULLET_LIFETIME = 8.5;     // Thời gian tồn tại tối đa của đạn thường trên map (giây)
-export const BULLET_MAX_BOUNCES = 8;    // Số lần nảy tường tối đa của đạn thường
+export const BULLET_LIFETIME = 13.0;    // Thời gian tồn tại tối đa của đạn thường trên map (giây)
+export const BULLET_MAX_BOUNCES = 15;   // Số lần nảy tường tối đa của đạn thường
 export const MAX_BULLETS_PER_TANK = 5;
 export const SELF_IMMUNITY_TIME = 0.16;
 
@@ -42,13 +42,6 @@ export const BOMB_FUSE = 2.2;
 export const BOMB_DART_COUNT = 14;
 export const BOMB_DART_RANGE = 220;
 export const BOMB_DART_SPEED = 520;
-
-export const GATLING_DURATION = 2.5;
-export const GATLING_INTERVAL = 0.08;
-export const GATLING_BULLET_SPEED = 370;
-export const GATLING_BULLET_RADIUS = 2.8;
-export const GATLING_BULLET_LIFETIME = 2.6;
-export const GATLING_SPREAD = 0.14; // rad
 
 export const SHIELD_INVULN_AFTER_BREAK = 0.4;
 
@@ -74,11 +67,10 @@ export const RAILGUN_SHAKE_DURATION = 0.2;
 export const FIXED_DT = 1 / 60;
 export const ROUND_END_DELAY = 2.0;
 
-// All 9 item definitions
+// All 8 item definitions
 export const ITEM_TYPES = [
   'laser',
   'bomb',
-  'gatling',
   'shield',
   'blink',
   'shotgun',
@@ -104,16 +96,7 @@ export const ITEMS_META = {
     kind: 'weapon',
     color: '#EA580C',
     bg: '#FFF7ED',
-    desc: 'Đạn lớn nảy tường, nổ sau 2.2s (hoặc bấm bắn lần nữa) thành 14 phi tiêu xuyên tường 220px.',
-  },
-  gatling: {
-    id: 'gatling',
-    name: 'Liên Thanh',
-    shortName: 'GATLING',
-    kind: 'weapon',
-    color: '#CA8A04',
-    bg: '#FEFCE8',
-    desc: 'Sấy liên thanh tự động trong 2.5 giây với tốc độ cực cao (0.08s/viên).',
+    desc: 'Đập tường là nổ ngay ra 14 phi tiêu xuyên tường 220px. Bấm bắn lần 2 để kích nổ sớm.',
   },
   shield: {
     id: 'shield',
