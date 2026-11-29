@@ -168,9 +168,15 @@ export function TouchControls({
         />
       </div>
 
-      {/* Right: Action Buttons (REV + FIRE) */}
-      <div className="pointer-events-auto flex items-end gap-3.5">
-        {/* Reverse Button */}
+      {/* Right: Action Buttons (Vertical stack in Landscape overlay so they stay in right margin; row in Portrait dock) */}
+      <div
+        className={`pointer-events-auto flex ${
+          isDock
+            ? 'flex-row items-end gap-3.5'
+            : 'flex-col-reverse items-center gap-3.5 pb-2 pr-1'
+        }`}
+      >
+        {/* Reverse Button (bottom in Landscape, left of FIRE in Portrait) */}
         <button
           type="button"
           onPointerDown={handleRevDown}
@@ -181,25 +187,25 @@ export function TouchControls({
               ? 'border-amber-700 bg-amber-500 text-white'
               : isDock
               ? 'border-slate-300 bg-slate-100 text-slate-700'
-              : 'border-slate-900/25 bg-white/70 text-slate-800 backdrop-blur-[2px]'
+              : 'border-slate-900/25 bg-white/80 text-slate-800 backdrop-blur-[2px]'
           }`}
         >
           <RotateCcw className="h-4 w-4" />
           <span className="mt-0.5 text-[10px] tracking-wider">LÙI</span>
         </button>
 
-        {/* Big Fire Button */}
+        {/* Big Fire Button (top in Landscape ~105-115px from bottom, right in Portrait) */}
         <button
           type="button"
           onPointerDown={handleFireDown}
           onPointerUp={handleFireUp}
           onPointerCancel={handleFireUp}
-          className={`flex h-22 w-22 flex-col items-center justify-center rounded-full border-2 font-black shadow-lg transition active:scale-95 ${
+          className={`flex h-21 w-21 flex-col items-center justify-center rounded-full border-2 font-black shadow-lg transition active:scale-95 ${
             fireActive
               ? 'border-red-900 bg-red-600 text-white scale-95'
               : isDock
               ? 'border-red-600 bg-red-500 text-white'
-              : 'border-red-600/80 bg-red-500/80 text-white backdrop-blur-[2px]'
+              : 'border-red-600/85 bg-red-500/85 text-white backdrop-blur-[2px]'
           }`}
         >
           <Crosshair className="h-6 w-6" />
