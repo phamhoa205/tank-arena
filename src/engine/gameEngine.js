@@ -93,6 +93,7 @@ export class TankGameEngine {
     this.particles = [];   // sparks, explosions, shatter
     this.rings = [];       // expanding shockwaves / blink portals
     this.trails = [];      // speed boost afterimage dots
+    this.killFeed = [];    // recent kill notifications (max 4, 3.5s TTL)
     this.screenShake = 0;  // transient camera shake timer
 
     this.itemSpawnTimer = 0;
@@ -155,6 +156,7 @@ export class TankGameEngine {
     }
     this.roundNumber = 0;
     this.matchWinner = null;
+    this.killFeed = [];
     this.startNextRound();
   }
 
@@ -291,6 +293,17 @@ export class TankGameEngine {
         life: r2(tr.life),
         maxLife: tr.maxLife,
       })),
+      killFeed: this.killFeed.map((kf) => ({
+        id: kf.id,
+        killerName: kf.killerName,
+        killerColor: kf.killerColor,
+        victimName: kf.victimName,
+        victimColor: kf.victimColor,
+        isSelfKill: kf.isSelfKill,
+        weapon: kf.weapon,
+        createdAt: kf.createdAt,
+        life: r2(kf.life),
+      })),
     };
   }
 
@@ -349,8 +362,31 @@ export class TankGameEngine {
     });
   }
 
-  // --- Damage & Shield Handling ---
-  damageTank(tank) {
+  // --- Damage, Shield & Kill Feed Handling ---
+  recordKill(victim, killerId, weapon = 'normal') {
+    const killer =
+      this.tanks.find((t) => t.id === killerId) ||
+      this.playersConfig.find((p) => p.id === killerId) ||
+      null;
+    const isSelfKill = !killer || killer.id === victim.id;
+
+    this.killFeed.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      killerName: killer ? killer.name : victim.name,
+      killerColor: killer ? killer.color : victim.color,
+      victimName: victim.name,
+      victimColor: victim.color,
+      isSelfKill,
+      weapon,
+      createdAt: Date.now(),
+      life: 3.5,
+    });
+    if (this.killFeed.length > 4) {
+      this.killFeed.shift();
+    }
+  }
+
+  damageTank(tank, killerId = null, weapon = 'normal') {
     if (!tank.alive) return false;
     if (tank.invulnTimer > 0) return false;
 
@@ -363,6 +399,7 @@ export class TankGameEngine {
     }
 
     tank.alive = false;
+    this.recordKill(tank, killerId, weapon);
     this.spawnParticles(tank.x, tank.y, tank.color, 26, 60, 230, 0.7, 3, 6);
     this.spawnParticles(tank.x, tank.y, '#1E293B', 10, 40, 140, 0.5, 2, 4);
     this.spawnRing(tank.x, tank.y, tank.color, 6, 46, 0.35, 3);
@@ -555,7 +592,7 @@ export class TankGameEngine {
         // Self-immune on the very first outgoing segment from barrel tip
         if (s === 0 && t.id === tank.id) continue;
         if (segmentHitsCircle(p1.x, p1.y, p2.x, p2.y, t.x, t.y, t.radius + 3)) {
-          this.damageTank(t);
+          this.damageTank(t, tank.id, 'laser');
         }
       }
     }
@@ -565,7 +602,7 @@ export class TankGameEngine {
     const spawn = computeProjectileSpawn(tank, TANK_BARREL_LENGTH + 2, BOMB_RADIUS, this.maze.walls);
     // If fired point-blank into a wall, detonate immediately at impact
     if (spawn.bouncedImmediately) {
-      this.detonateBomb({ x: spawn.x, y: spawn.y });
+      this.detonateBomb({ x: spawn.x, y: spawn.y, ownerId: tank.id });
       return;
     }
     const vx = Math.cos(tank.angle) * BOMB_SPEED;
@@ -602,6 +639,7 @@ export class TankGameEngine {
         traveled: 0,
         maxRange: BOMB_DART_RANGE,
         radius: 3.5,
+        ownerId: bomb.ownerId || null,
       });
     }
   }
@@ -683,7 +721,7 @@ export class TankGameEngine {
     for (const t of this.tanks) {
       if (!t.alive || t.id === tank.id) continue;
       if (segmentHitsCircle(startX, startY, edge.x, edge.y, t.x, t.y, t.radius + halfWidth)) {
-        this.damageTank(t);
+        this.damageTank(t, tank.id, 'railgun');
       }
     }
   }
@@ -796,7 +834,7 @@ export class TankGameEngine {
         this.maze.height,
         (x, y, nx, ny) => this.spawnWallSparks(x, y, nx, ny, '#94A3B8'),
         (hitTank) => {
-          this.damageTank(hitTank);
+          this.damageTank(hitTank, b.ownerId, b.kind === 'shotgun' ? 'shotgun' : 'normal');
           return true;
         }
       );
@@ -835,7 +873,7 @@ export class TankGameEngine {
         if (!t.alive) continue;
         const dist = Math.hypot(d.x - t.x, d.y - t.y);
         if (dist <= t.radius + d.radius) {
-          this.damageTank(t);
+          this.damageTank(t, d.ownerId, 'bomb');
           consumed = true;
           break;
         }
@@ -927,7 +965,7 @@ export class TankGameEngine {
         if (!t.alive) continue;
         if (t.id === m.ownerId && m.age < 0.3) continue;
         if (Math.hypot(m.x - t.x, m.y - t.y) <= t.radius + m.radius) {
-          this.damageTank(t);
+          this.damageTank(t, m.ownerId, 'missile');
           this.spawnParticles(m.x, m.y, '#E11D48', 16, 60, 180, 0.4, 2.5, 4.5);
           this.spawnRing(m.x, m.y, '#E11D48', 4, 30, 0.25, 3);
           hit = true;
@@ -1001,6 +1039,11 @@ export class TankGameEngine {
       this.trails[i].life -= dt;
       if (this.trails[i].life <= 0) this.trails.splice(i, 1);
     }
+
+    for (let i = this.killFeed.length - 1; i >= 0; i--) {
+      this.killFeed[i].life -= dt;
+      if (this.killFeed[i].life <= 0) this.killFeed.splice(i, 1);
+    }
   }
 
   getHudSnapshot() {
@@ -1027,6 +1070,7 @@ export function extractHudFromState(state) {
     roundEndTimer: state.roundEndTimer,
     provisionalWinner,
     matchWinner: state.matchWinner,
+    killFeed: state.killFeed || [],
     players: state.tanks.map((t) => ({
       id: t.id,
       name: t.name,

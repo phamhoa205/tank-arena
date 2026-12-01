@@ -19,6 +19,15 @@ import { TankIcon } from './TankIcon.jsx';
 import { ItemIcon } from './ItemIcon.jsx';
 import { TouchControls } from './TouchControls.jsx';
 
+const KILL_WEAPON_BADGE = {
+  normal: '💥',
+  shotgun: '💥 Shotgun',
+  laser: '🔴 Laser',
+  bomb: '💣 Bom',
+  missile: '🚀 Tên lửa',
+  railgun: '⚡ Railgun',
+};
+
 function detectTouchDevice() {
   if (typeof window === 'undefined') return false;
   return (
@@ -880,6 +889,57 @@ export function Arena({
           className="max-h-full max-w-full rounded-lg border border-slate-300 bg-[#F8FAFC] shadow-sm"
           style={{ objectFit: 'contain' }}
         />
+
+        {/* Kill Feed (top-right inside Arena below HUD, non-blocking pointer-events-none) */}
+        {hud?.killFeed?.length > 0 && (
+          <div className="pointer-events-none absolute top-2 right-2 z-20 flex flex-col items-end gap-1 sm:top-3 sm:right-3">
+            {hud.killFeed.map((kf) => {
+              const fadeOpacity = kf.life < 0.5 ? Math.max(0, kf.life / 0.5) : 1;
+              const badge = KILL_WEAPON_BADGE[kf.weapon] || '💥';
+              return (
+                <div
+                  key={kf.id}
+                  style={{ opacity: fadeOpacity }}
+                  className={`animate-killfeed-in flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/88 shadow-sm backdrop-blur-xs transition-opacity duration-150 ${
+                    isCompactLandscape || isPortraitMobile
+                      ? 'px-2 py-0.5 text-[10px]'
+                      : 'px-2.5 py-1 text-xs'
+                  }`}
+                >
+                  {kf.isSelfKill ? (
+                    <>
+                      <span
+                        className="max-w-24 truncate font-extrabold"
+                        style={{ color: kf.victimColor }}
+                      >
+                        {kf.victimName}
+                      </span>
+                      <span className="font-bold text-slate-600">💀 tự hủy</span>
+                    </>
+                  ) : (
+                    <>
+                      <span
+                        className="max-w-22 truncate font-extrabold"
+                        style={{ color: kf.killerColor }}
+                      >
+                        {kf.killerName}
+                      </span>
+                      <span className="rounded bg-slate-100 px-1 py-0.2 text-[9px] font-bold text-slate-600 sm:text-[10px]">
+                        {badge}
+                      </span>
+                      <span
+                        className="max-w-22 truncate font-extrabold"
+                        style={{ color: kf.victimColor }}
+                      >
+                        {kf.victimName}
+                      </span>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Toast notice (Guest left / iPhone fullscreen tip) */}
         {notice && (
