@@ -10,10 +10,12 @@ import {
   Monitor,
   Globe,
   Mouse,
+  Bot,
 } from 'lucide-react';
 import { TankIcon } from './TankIcon.jsx';
 import { ItemIcon } from './ItemIcon.jsx';
 import { OnlineLobby } from './OnlineLobby.jsx';
+import { AiSoloLobby } from './AiSoloLobby.jsx';
 import {
   COLOR_SWATCHES,
   INITIAL_PLAYERS,
@@ -57,6 +59,12 @@ export function Lobby({
   onJoinRoom,
   onLeaveRoom,
   onStartOnlineGame,
+  // AI Solo state
+  aiBots,
+  setAiBots,
+  aiMatchConfig,
+  setAiMatchConfig,
+  onStartAiSolo,
 }) {
   const [listening, setListening] = useState(null);
   const [keyError, setKeyError] = useState(null);
@@ -212,12 +220,35 @@ export function Lobby({
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setListening(null);
+                setLobbyTab('ai-solo');
+              }}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-extrabold transition ${
+                lobbyTab === 'ai-solo'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Bot className="h-4 w-4" />
+              AI Solo (Xem Bot đấu)
+            </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-6">
-        {lobbyTab === 'online' ? (
+        {lobbyTab === 'ai-solo' ? (
+          <AiSoloLobby
+            aiBots={aiBots}
+            setAiBots={setAiBots}
+            aiMatchConfig={aiMatchConfig}
+            setAiMatchConfig={setAiMatchConfig}
+            onStartAiSolo={onStartAiSolo}
+          />
+        ) : lobbyTab === 'online' ? (
           <OnlineLobby
             onlineProfile={onlineProfile}
             setOnlineProfile={setOnlineProfile}

@@ -10,8 +10,15 @@ import {
   Minimize2,
   Menu,
   Gamepad2,
+  Gauge,
 } from 'lucide-react';
 import { TankGameEngine, extractHudFromState } from '../engine/gameEngine.js';
+import {
+  clearBotAICache,
+  compileCustomBot,
+  getBotInput,
+  runCustomBotSafe,
+} from '../engine/botAI.js';
 import { renderGame } from '../engine/renderer.js';
 import { FIXED_DT, ITEMS_META, mouseButtonToCode } from '../engine/constants.js';
 import { normalizeAngle } from '../engine/physics.js';
@@ -141,6 +148,11 @@ export function Arena({
   const guestDisplayTanksRef = useRef(new Map());
   const guestShootSeqRef = useRef(0);
 
+  // Custom AI compiled functions & runtime error map (compiled once at match start)
+  const compiledCustomBotsRef = useRef(new Map());
+  const customBotErrorsRef = useRef(new Map());
+  const [customBotErrors, setCustomBotErrors] = useState({});
+
   const [menuOpen, setMenuOpen] = useState(false);
   const [hud, setHud] = useState(null);
   const [pingMs, setPingMs] = useState(0);
@@ -148,16 +160,21 @@ export function Arena({
   const [notice, setNotice] = useState(null);
   const [showTouchControls, setShowTouchControls] = useState(() => detectTouchDevice());
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [aiSpeed, setAiSpeed] = useState(1); // 1 | 1.5 | 2 (AI Solo spectator speed)
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 720,
   }));
 
-  const isOnline = mode !== 'local';
+  const isOnline = mode === 'online-host' || mode === 'online-guest';
   const isHost = mode === 'online-host';
   const isGuest = mode === 'online-guest';
+  const isAiSolo = mode === 'ai-solo';
 
-  // Pause physics only for Local & Online Host when menu is open
+  const aiSpeedRef = useRef(aiSpeed);
+  aiSpeedRef.current = aiSpeed;
+
+  // Pause physics only for Local, AI Solo & Online Host when menu is open
   const pausedRef = useRef(false);
   pausedRef.current = menuOpen && !isGuest;
 
@@ -168,7 +185,7 @@ export function Arena({
   const isCompactLandscape = viewport.h < 540;
 
   const activePlayers = useMemo(() => {
-    if (mode === 'local') return players.filter((p) => p.enabled);
+    if (mode === 'local' || mode === 'ai-solo') return players.filter((p) => p.enabled);
     return players.map((p) => ({ ...p, enabled: true }));
   }, [mode, players]);
 
@@ -363,10 +380,27 @@ export function Arena({
     };
   }, [boundKeyCodes, isGuest, localKeys, localMouseControl]);
 
-  // --- LOCAL & ONLINE HOST LOOP ---
+  // --- LOCAL, AI SOLO & ONLINE HOST LOOP ---
   useEffect(() => {
     if (isGuest) return;
 
+    if (isAiSolo) {
+      clearBotAICache();
+      compiledCustomBotsRef.current.clear();
+      customBotErrorsRef.current.clear();
+      const initialErrors = {};
+      for (const bot of activePlayers) {
+        if (bot.difficulty === 'custom') {
+          const { fn, error } = compileCustomBot(bot.customCode || '');
+          compiledCustomBotsRef.current.set(bot.id, fn);
+          if (error) {
+            customBotErrorsRef.current.set(bot.id, error);
+            initialErrors[bot.id] = error;
+          }
+        }
+      }
+      setCustomBotErrors(initialErrors);
+    }
     const engine = new TankGameEngine(activePlayers, matchConfig);
     engineRef.current = engine;
     guestInputsRef.current.clear();
@@ -413,9 +447,11 @@ export function Arena({
       lastTime = now;
 
       if (!pausedRef.current) {
-        accumulator += frameDt;
+        const speedMult = isAiSolo ? aiSpeedRef.current : 1;
+        accumulator += frameDt * speedMult;
         let steps = 0;
-        while (accumulator >= FIXED_DT && steps < 4) {
+        const maxSteps = Math.ceil(4 * speedMult);
+        while (accumulator >= FIXED_DT && steps < maxSteps) {
           const pressed = pressedKeysRef.current;
           const justPressed = justPressedKeysRef.current;
           const touchJustFired = touchFireJustPressedRef.current;
@@ -423,7 +459,22 @@ export function Arena({
 
           const inputMap = new Map();
 
-          if (mode === 'local') {
+          if (isAiSolo) {
+            for (let idx = 0; idx < activePlayers.length; idx++) {
+              const bot = activePlayers[idx];
+              if (bot.difficulty === 'custom') {
+                const fn = compiledCustomBotsRef.current.get(bot.id);
+                const { action, error } = runCustomBotSafe(fn, engine, bot.id);
+                if (error && !customBotErrorsRef.current.has(bot.id)) {
+                  customBotErrorsRef.current.set(bot.id, error);
+                  setCustomBotErrors((prev) => ({ ...prev, [bot.id]: error }));
+                }
+                inputMap.set(bot.id, action);
+              } else {
+                inputMap.set(bot.id, getBotInput(engine, bot.id, bot.difficulty || 'medium'));
+              }
+            }
+          } else if (mode === 'local') {
             for (let idx = 0; idx < activePlayers.length; idx++) {
               const p = activePlayers[idx];
               const kb = {
@@ -514,7 +565,7 @@ export function Arena({
           accumulator -= FIXED_DT;
           steps++;
         }
-        if (steps >= 4) accumulator = 0;
+        if (steps >= maxSteps) accumulator = 0;
       } else {
         justPressedKeysRef.current.clear();
         touchFireJustPressedRef.current = false;
@@ -536,7 +587,7 @@ export function Arena({
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [mode, isGuest, isHost, activePlayers, matchConfig, network, localPlayerId, localKeys, localMouseControl, showNotice]);
+  }, [mode, isGuest, isHost, isAiSolo, activePlayers, matchConfig, network, localPlayerId, localKeys, localMouseControl, showNotice]);
 
   // --- ONLINE GUEST LOOP (Keyboard + Touch Input Sender + Smoothed State Renderer) ---
   useEffect(() => {
@@ -777,6 +828,14 @@ export function Arena({
                   {p.shield && <Shield className="h-3 w-3 text-sky-600" />}
                   {p.speedActive && <FastForward className="h-3 w-3 text-emerald-600" />}
                   {weaponMeta && <ItemIcon type={weaponMeta.id} size={11} />}
+                  {customBotErrors[p.id] && (
+                    <span
+                      className="rounded bg-red-100 px-1 text-[9px] font-extrabold text-red-600"
+                      title={customBotErrors[p.id]}
+                    >
+                      ERR
+                    </span>
+                  )}
                   <span
                     className="rounded px-1.5 py-0.2 font-mono-num text-xs font-black text-white"
                     style={{ backgroundColor: p.color }}
@@ -818,7 +877,11 @@ export function Arena({
                     )}
                   </div>
                   <div className="mt-0.5 flex items-center gap-1 text-[10px] font-bold">
-                    {p.hasFlyingBomb ? (
+                    {customBotErrors[p.id] ? (
+                      <span className="max-w-28 truncate text-red-600" title={customBotErrors[p.id]}>
+                        Lỗi code AI
+                      </span>
+                    ) : p.hasFlyingBomb ? (
                       <span className="text-orange-600">BOM: Bấm bắn để nổ!</span>
                     ) : weaponMeta ? (
                       <span className="inline-flex items-center gap-1" style={{ color: weaponMeta.color }}>
@@ -841,21 +904,37 @@ export function Arena({
           })}
         </div>
 
-        {/* Right: Semi-transparent compact utility buttons (Touch toggle, Fullscreen, Esc/Menu) */}
+        {/* Right: Semi-transparent compact utility buttons (AI Speed, Touch toggle, Fullscreen, Esc/Menu) */}
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setShowTouchControls((v) => !v)}
-            className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition ${
-              showTouchControls
-                ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-300 bg-white/80 text-slate-700 hover:border-slate-900'
-            }`}
-            title="Bật/tắt nút điều khiển cảm ứng"
-          >
-            <Gamepad2 className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Nút cảm ứng</span>
-          </button>
+          {isAiSolo && (
+            <button
+              type="button"
+              onClick={() =>
+                setAiSpeed((s) => (s === 1 ? 1.5 : s === 1.5 ? 2 : 1))
+              }
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-900 bg-slate-900 px-2.5 font-mono-num text-[11px] font-black text-white transition hover:bg-slate-800"
+              title="Thay đổi tốc độ trận đấu AI (1x / 1.5x / 2x)"
+            >
+              <Gauge className="h-3.5 w-3.5" />
+              <span>{aiSpeed}x</span>
+            </button>
+          )}
+
+          {!isAiSolo && (
+            <button
+              type="button"
+              onClick={() => setShowTouchControls((v) => !v)}
+              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition ${
+                showTouchControls
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-300 bg-white/80 text-slate-700 hover:border-slate-900'
+              }`}
+              title="Bật/tắt nút điều khiển cảm ứng"
+            >
+              <Gamepad2 className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Nút cảm ứng</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1064,8 +1143,8 @@ export function Arena({
         )}
       </main>
 
-      {/* Virtual Joystick + Action Buttons (Docked below map in Portrait, floating semi-transparent in Landscape/Desktop) */}
-      {showTouchControls && !menuOpen && !hostDisconnected && hud?.phase !== 'matchFinished' && (
+      {/* Virtual Joystick + Action Buttons (Hidden automatically in AI Solo spectator mode) */}
+      {!isAiSolo && showTouchControls && !menuOpen && !hostDisconnected && hud?.phase !== 'matchFinished' && (
         <TouchControls
           touchStateRef={touchStateRef}
           onFirePress={handleTouchFirePress}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Lobby } from './components/Lobby.jsx';
 import { Arena } from './components/Arena.jsx';
+import { INITIAL_AI_BOTS } from './components/AiSoloLobby.jsx';
 import { COLOR_SWATCHES, INITIAL_PLAYERS } from './engine/constants.js';
 import { PeerNetwork } from './network/peerNetwork.js';
 
@@ -34,6 +35,13 @@ export default function App() {
   // Local mode state
   const [localPlayers, setLocalPlayers] = useState(INITIAL_PLAYERS);
   const [localMatchConfig, setLocalMatchConfig] = useState({
+    targetScore: 10,
+    itemsEnabled: true,
+  });
+
+  // AI Solo (Spectator) mode state
+  const [aiBots, setAiBots] = useState(INITIAL_AI_BOTS);
+  const [aiMatchConfig, setAiMatchConfig] = useState({
     targetScore: 10,
     itemsEnabled: true,
   });
@@ -197,6 +205,17 @@ export default function App() {
       );
     }
 
+    if (gameMode === 'ai-solo') {
+      return (
+        <Arena
+          mode="ai-solo"
+          players={aiBots}
+          matchConfig={aiMatchConfig}
+          onBackToLobby={() => setScreen('lobby')}
+        />
+      );
+    }
+
     return (
       <Arena
         mode={gameMode}
@@ -233,6 +252,14 @@ export default function App() {
       onJoinRoom={handleJoinRoom}
       onLeaveRoom={handleLeaveRoom}
       onStartOnlineGame={handleStartOnlineGame}
+      aiBots={aiBots}
+      setAiBots={setAiBots}
+      aiMatchConfig={aiMatchConfig}
+      setAiMatchConfig={setAiMatchConfig}
+      onStartAiSolo={() => {
+        setGameMode('ai-solo');
+        setScreen('arena');
+      }}
     />
   );
 }
